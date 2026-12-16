@@ -17,6 +17,8 @@ if inventory['sha256'] != hashlib.sha256(host).hexdigest() or inventory['size'] 
 delivery = client.parent / 'delivery'
 delivery.mkdir(exist_ok=True)
 paths = (ROOT / 'packaging/source-files.txt').read_text().splitlines()
+# Acceptance tooling is part of the corresponding source, including archive builds.
+paths += (ROOT / 'tools/release-sources.txt').read_text().splitlines()
 (delivery / 'notices').mkdir(exist_ok=True)
 for relative in paths:
     if relative.startswith('notices/'):

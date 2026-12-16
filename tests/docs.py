@@ -1,0 +1,124 @@
+"""Check operator examples with the release CLI and an empty loopback account."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+import reconnect
+import ssh
+import viewer
+
+ROOT=ssh.ROOT
+EVIDENCE=ssh.BUILD/'docs-evidence';EVIDENCE.mkdir(exist_ok=True)
+
+
+class Docs(unittest.TestCase):
+    def test_help_and_documented_examples(self):
+        help=ssh.run(ssh.CLIENT,'--help');self.assertEqual(help.returncode,0)
+        text=help.stdout.decode()
+        for verb in ('connect','start','attach','status','exec','stop'):
+            self.assertIn(verb,text)
+            bad=ssh.run(ssh.CLIENT,verb);self.assertEqual(bad.returncode,2)
+        for flag in ('--help','--version','--payload-info'):
+            r=ssh.run(ssh.CLIENT,flag);self.assertEqual(r.returncode,0)
+            (EVIDENCE/(flag[2:]+'.txt')).write_bytes(r.stdout+r.stderr)
+        info=json.loads(ssh.run(ssh.CLIENT,'--payload-info').stdout)
+        self.assertEqual(info['sha256'],hashlib.sha256(ssh.HOST.read_bytes()).hexdigest())
+        for file in ('README.md','docs/operator.md','docs/viewer.md','BUILD.md'):
+            data=(ROOT/file).read_text()
+            for label,target in re.findall(r'\[([^]]+)\]\(([^)]+)\)',data):
+                if '://' not in target:self.assertTrue((ROOT/file).parent.joinpath(target).exists(),(file,target))
+        self.assertIn('echo half',(ROOT/'README.md').read_text())
+        self.assertIn('ControlMaster no', (ROOT/'tests/reconnect.py').read_text())
+        # Exercise every published CLI example through the actual argument
+        # parser. A local transport refuses viewers and acknowledges management;
+        # this grammar check cannot contact a documentation target.
+        examples=[]
+        with tempfile.TemporaryDirectory(prefix='docs-cli-') as name:
+            stub=Path(name)/'relay'
+            stub.write_text('#!/usr/bin/python3\nimport sys\nif sys.argv[1] in ("attach","connect"):sys.exit(3)\nprint("WAYREMOTE/1 absent")\n')
+            stub.chmod(0o700)
+            for file in ('README.md','docs/operator.md'):
+                for block in re.findall(r'```sh\n(.*?)```',(ROOT/file).read_text(),re.S):
+                    for line in block.splitlines():
+                        args=shlex.split(line,comments=True)
+                        if not args or args[0]!='ssh-wayremote':continue
+                        if args[1:] in (['--help'],['--version'],['--payload-info']):
+                            result=ssh.run(ssh.CLIENT,*args[1:])
+                        else:
+                            self.assertIn('user@host',args,(file,line))
+                            actual=['local' if value=='user@host' else value for value in args[1:]]
+                            result=ssh.run(ssh.CLIENT,'--relay',stub,*actual)
+                        self.assertNotEqual(result.returncode,2,(file,line,result.stderr))
+                        examples.append(dict(file=file,command=line,exit=result.returncode))
+        self.assertGreaterEqual(len(examples),10)
+        (EVIDENCE/'examples.json').write_text(json.dumps(examples,indent=2))
+
+    def test_pinned_foot_cache_and_fresh_nested_extraction(self):
+        with tempfile.TemporaryDirectory(prefix='docs-foot-') as name:
+            root=Path(name);(root/'tools').mkdir()
+            script=root/'tools/prepare-foot.py';shutil.copyfile(ROOT/'tools/prepare-foot.py',script)
+            missing=ssh.run('python3',script,'--cache-only')
+            self.assertNotEqual(missing.returncode,0)
+            self.assertIn(b'python3 tools/prepare-foot.py --download --cache-only',missing.stderr)
+            cache=root/'source-cache'
+            original=ROOT/'source-cache'
+            for archive in original.glob('*.deb'):shutil.copyfile(archive,cache/archive.name)
+            # The isolated runtime may use installed foot instead of cached packages.
+            if not list(cache.glob('foot_*.deb')):
+                # Installed-foot users need no optional Debian package cache.
+                installed=ssh.run('/usr/bin/foot','--version')
+                self.assertEqual(installed.returncode,0,installed.stderr)
+                (EVIDENCE/'foot-preparation.log').write_bytes(missing.stderr+installed.stdout+b'Optional pinned-cache success/extraction not selected; installed foot used.\n')
+                return
+            verified=ssh.run('python3',script,'--cache-only');self.assertEqual(verified.returncode,0,verified.stderr)
+            self.assertFalse((root/'build').exists())
+            target=root/'new/nested/build'
+            r=ssh.run('python3',script,'--build-dir',target);self.assertEqual(r.returncode,0,r.stderr)
+            self.assertTrue((target/'foot-runtime/usr/bin/foot').is_file())
+            archive=next(cache.glob('foot_*.deb'));archive.write_bytes(archive.read_bytes()+b'corrupt')
+            corrupt=ssh.run('python3',script,'--cache-only')
+            self.assertNotEqual(corrupt.returncode,0);self.assertIn(b'bad foot package digest',corrupt.stderr)
+            (EVIDENCE/'foot-preparation.log').write_bytes(missing.stderr+verified.stdout+r.stdout+corrupt.stderr)
+
+    def test_readme_empty_home_default_connect_resume_exec_and_stop(self):
+        f=reconnect.Reconnect('runTest');f._testMethodName='docs_empty_home'
+        f.setUp()
+        try:
+            self.assertFalse(f.directory.exists(),'walkthrough must start without a host cache')
+            self.assertFalse(f.path.exists(),'walkthrough must start without a session')
+            p=subprocess.Popen([ssh.CLIENT,'--ssh-config',f.config,'fixture'],env=f.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+            f.children.append(p);time.sleep(.4);f.wait(f.x.find);f.x.focus(f.x.window)
+            f.wait(lambda:len(set(f.x.image(1280,720)))>10)
+            attached=f.status('attached')
+            stamp=(f.installed.stat().st_ino,f.installed.stat().st_mtime_ns)
+            f.type('cd\n');f.type('echo half');time.sleep(.15)
+            f.image('readme-partial',1280,720)
+            viewer.Viewer.shortcut(f,'D');f.finish(p);f.logout()
+            self.assertEqual(f.status('detached'),attached.replace(b'attached',b'detached'))
+            p=f.begin()
+            # Capture output at an absolute writable path, then display it too.
+            output=f.home/'documented-result'
+            f.type('way > '+str(output)+'\n')
+            f.wait(lambda:output.exists() and output.read_text()=='halfway\n')
+            f.type('cat '+str(output)+'\n');time.sleep(.15);f.image('readme-completed',1280,720)
+            self.assertEqual((f.installed.stat().st_ino,f.installed.stat().st_mtime_ns),stamp)
+            viewer.Viewer.shortcut(f,'D');f.finish(p);f.logout()
+            extra=f.cli('exec','fixture','--','foot');self.assertEqual(extra.returncode,0,extra.stderr)
+            self.assertRegex(extra.stdout,rb'^EXEC pid=\d+\n$')
+            self.assertEqual(f.cli('stop','fixture').returncode,0);f.status('absent');f.logout()
+            self.assertEqual(f.cli('stop','fixture').returncode,0)
+            for args in (['start','fixture','--','foot'],['start','fixture','--','/usr/bin/foot' if Path('/usr/bin/foot').exists() else 'foot','--config=/dev/null']):
+                r=f.cli(*args);self.assertEqual(r.returncode,0,r.stderr)
+                f.status('detached');self.assertEqual(f.cli('stop','fixture').returncode,0)
+            (EVIDENCE/'walkthrough.json').write_text(json.dumps(dict(initialState=attached.decode(),output=output.read_text(),cacheStamp=stamp,exit=0)))
+        finally:f.tearDown()
+
+
+if __name__=='__main__':unittest.main(verbosity=2)

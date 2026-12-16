@@ -7,7 +7,8 @@ The source archive is verified against SHA256
 `9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3`.
 Use `--offline` after populating `source-cache/SDL3-3.4.18.tar.gz`.
 
-This milestone uses the local injectable relay. For example:
+Normal use goes through OpenSSH; see [the operator guide](operator.md).
+The local injectable relay is also available for diagnostics. For example:
 
 ```
 build/client/viewer/ssh-wayremote --relay /absolute/ssh-wayremote-host start local -- foot
@@ -18,10 +19,10 @@ build/client/viewer/ssh-wayremote --relay /absolute/ssh-wayremote-host status lo
 build/client/viewer/ssh-wayremote --relay /absolute/ssh-wayremote-host stop local
 ```
 
-The default relay is `ssh-wayremote-host` on PATH. `connect` is the default
+The injected local relay above is `ssh-wayremote-host`. `connect` is the default
 verb. `start`, `status`, `exec` and `stop` do not initialize SDL video. Arguments
 after `--` are passed literally as argv. Help and version are headless.
-Only `local` is supported at this stage; SSH delivery follows separately.
+Only `local` is accepted when injecting a relay. Normal targets use OpenSSH.
 
 One window presents the fixed RGB desktop with nearest-neighbor,
 aspect-preserving scaling and black borders. Display scaling changes the

@@ -102,7 +102,11 @@ def all_checks():
         result = input_checks()
     if not result:
         result = payload()
-    return result if result else ssh_checks()
+    if not result:
+        result = ssh_checks()
+    if not result:
+        result = reconnect()
+    return result if result else docs()
 
 
 def scene(build=None):
@@ -127,11 +131,11 @@ def windows(build=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input', 'payload', 'ssh', 'all'])
+    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input', 'payload', 'ssh', 'reconnect', 'docs', 'all'])
     parser.add_argument('--build-dir', type=Path, help='existing dependency build for static/scene/windows/owner/relay/signals/capture/wire/pacing checks')
     args = parser.parse_args()
-    if args.build_dir and args.group not in ('static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input', 'payload', 'ssh'):
-        parser.error('--build-dir applies only to static, scene, windows, owner, relay, signals, capture, wire or pacing')
+    if args.build_dir and args.group in ('deps', 'all'):
+        parser.error('--build-dir cannot be used with deps or all')
     return {'deps': deps, 'static': lambda: static(args.build_dir.resolve() if args.build_dir else None),
             'scene': lambda: scene(args.build_dir.resolve() if args.build_dir else None),
             'windows': lambda: windows(args.build_dir.resolve() if args.build_dir else None),
@@ -145,6 +149,8 @@ def main():
             'input': lambda: input_checks(args.build_dir.resolve() if args.build_dir else None),
             'payload': lambda: payload(args.build_dir.resolve() if args.build_dir else None),
             'ssh': lambda: ssh_checks(args.build_dir.resolve() if args.build_dir else None),
+            'reconnect': lambda: reconnect(args.build_dir.resolve() if args.build_dir else None),
+            'docs': lambda: docs(args.build_dir.resolve() if args.build_dir else None),
             'all': all_checks}[args.group]()
 
 
@@ -234,6 +240,56 @@ def ssh_checks(build=None):
                     '--setenv', 'SSH_WAYREMOTE_TEST_BUILD', str(build),
                     '--setenv', 'SSH_WAYREMOTE_TEST_PARENT_PID_NS', os.readlink('/proc/self/ns/pid'),
                     '--', sys.executable, ROOT / 'tests/ssh.py'], os.environ.copy(), 240)
+
+
+def docs(build=None):
+    return reconnect(build, 'docs')
+
+
+def reconnect(build=None, group='reconnect'):
+    build = build or selected_build()
+    result = build_host(build, 'reconnect-build.log')
+    if result:
+        return result
+    # Compile the test-only counter with the same pinned target archives.
+    import shlex
+    env = dict(os.environ, PKG_CONFIG_PATH='', PKG_CONFIG_LIBDIR=str(build / 'target/lib/pkgconfig'))
+    flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', '--static', 'wayland-client', 'xkbcommon'], env=env, text=True)
+    compiler = ['/opt/dyne/gcc-musl/bin/x86_64-linux-musl-gcc']
+    import shutil
+    if shutil.which('ccache'):
+        compiler.insert(0, shutil.which('ccache'))
+    result = bounded([*compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-static',
+                      '-I' + str(build / 'host'), ROOT / 'tests/reconnect-client.c',
+                      build / 'host/xdg-shell-protocol.c', *shlex.split(flags),
+                      '-o', build / 'host/reconnect-client'], env, 60)
+    if result:
+        return result
+    result = payload(build)
+    if result:
+        return result
+    # Use installed foot where present; otherwise extract only digest-pinned packages.
+    runtime = None
+    if not Path('/usr/bin/foot').is_file():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('prepare_foot', ROOT / 'tools/prepare-foot.py')
+        module = importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        runtime = module.prepare(build)
+    mounts = ['--ro-bind', '/etc/fonts', '/etc/fonts']
+    if runtime:
+        mounts += ['--ro-bind', str(runtime / 'usr'), '/foot']
+    return bounded(['bwrap', '--unshare-all', '--die-with-parent', '--new-session',
+                    '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
+                    '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib',
+                    '--symlink', 'usr/lib64', '/lib64',
+                    '--ro-bind', str(ROOT), str(ROOT), '--bind', str(build), str(build),
+                    '--tmpfs', '/tmp', '--tmpfs', '/run', '--tmpfs', '/etc', *mounts,
+                    '--dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc',
+                    '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin:/usr/sbin',
+                    '--setenv', 'LANG', 'C.UTF-8', '--setenv', 'HOME', '/tmp/local',
+                    '--setenv', 'SSH_WAYREMOTE_TEST_BUILD', str(build),
+                    '--setenv', 'SSH_WAYREMOTE_TEST_PARENT_PID_NS', os.readlink('/proc/self/ns/pid'),
+                    '--', sys.executable, ROOT / ('tests/' + group + '.py')], os.environ.copy(), 600)
 
 
 def capture(build=None):

@@ -1,0 +1,24 @@
+name: Full offline acceptance
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    # Runner image supplies the pinned /opt/dyne toolchain, namespace capability,
+    # development tools and verified source-cache described in BUILD.md.
+    runs-on: [self-hosted, Linux, X64, ssh-wayremote]
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Clean-source full gate
+        run: python3 tools/check-clean.py --work-dir "$RUNNER_TEMP/ssh-wayremote-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --source-cache /opt/ssh-wayremote-source-cache
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-result
+          path: |
+            ${{ runner.temp }}/ssh-wayremote-${{ github.run_id }}-${{ github.run_attempt }}/check-all.log
+            ${{ runner.temp }}/ssh-wayremote-${{ github.run_id }}-${{ github.run_attempt }}/result.json
+            ${{ runner.temp }}/ssh-wayremote-${{ github.run_id }}-${{ github.run_attempt }}/source-manifest.json

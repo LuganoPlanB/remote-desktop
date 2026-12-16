@@ -1,4 +1,31 @@
-# Static host build
+# Build and acceptance checks
+
+Build the static host and native release client from populated pinned sources:
+
+```sh
+tools/build-host --build-dir build/host-build
+python3 tools/build-client --host-build-dir build/host-build
+python3 tools/prepare-foot.py --download --cache-only
+tools/check all
+```
+
+The first two commands may download pinned archives. `--offline` makes their
+cache requirement explicit. The optional foot command only populates verified
+test packages; no system install or managed host-build output is created.
+See [operator.md](docs/operator.md) for all runtime/CI prerequisites and
+`python3 tools/check-clean.py --help` for the clean-source full gate. The full
+gate always creates a fresh dependency tree; it also builds the packaged client,
+runs real loopback OpenSSH/foot acceptance, then checks operator examples.
+Build and runtime checks need CMake, zlib/X11 development libraries, Xvfb,
+libXtst, Fontconfig, DejaVu Sans Mono, OpenSSH client/server and ccache in
+addition to the tools below. On minimal Debian-compatible test systems the
+pinned foot package fallback additionally uses dpkg-deb. Its transitive runtime
+libraries must be available; extraction is not a general package manager.
+
+The published source archive includes both the base
+`packaging/source-files.txt` and the additive `tools/release-sources.txt` list.
+`tools/package-client.py` and the clean-source checker use both explicit lists.
+The archive needs no Git directory, sibling checkout, or previous build tree.
 
 Linux x86-64 is the initial build and target platform. Install build prerequisites
 through your normal environment: Python >=3.12 (tar extraction data filters),
