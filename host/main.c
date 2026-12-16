@@ -20,6 +20,7 @@
 #include <zlib.h>
 #include "cursor.h"
 #include "us-keymap.h"
+#include "desktop.h"
 
 enum { WIDTH = 1280, HEIGHT = 720 };
 
@@ -199,13 +200,15 @@ cleanup:
 }
 
 int main(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "--desktop") == 0)
+        return desktop_main(argc - 2, argv + 2);
     if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--version") != 0 &&
             strcmp(argv[1], "--self-test") != 0 && strcmp(argv[1], "--help") != 0))) {
-        fprintf(stderr, "usage: ssh-wayremote-host [--version|--self-test|--help]\n");
+        fprintf(stderr, "usage: ssh-wayremote-host [--version|--self-test|--help|--desktop [OPTIONS]]\n");
         return 2;
     }
     if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-        puts("usage: ssh-wayremote-host [--version|--self-test|--help]");
+        puts("usage: ssh-wayremote-host [--version|--self-test|--help|--desktop [OPTIONS]]");
         return 0;
     }
     printf("ssh-wayremote-host wlroots=%s wayland=%s pixman=%s zlib=%s xkbcommon=%s\n",

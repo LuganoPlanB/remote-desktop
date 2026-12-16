@@ -1,0 +1,20 @@
+#ifndef WAYREMOTE_APPS_H
+#define WAYREMOTE_APPS_H
+#include <stdbool.h>
+#include <sys/types.h>
+#include <wayland-server-core.h>
+struct managed_app;
+struct app_manager {
+    struct wl_list children;
+    struct wl_event_loop *loop;
+    struct wl_event_source *sigchld;
+    const char *runtime;
+    unsigned launched, reaped, exec_errors;
+    void (*exec_result)(void *data, pid_t pid, int error);
+    void *result_data;
+};
+bool apps_init(struct app_manager *manager, struct wl_event_loop *loop, const char *runtime);
+/* argv is used directly. Success queues a launch; exec outcome is asynchronous. */
+int apps_spawn(struct app_manager *manager, char *const argv[], pid_t *pid);
+void apps_finish(struct app_manager *manager);
+#endif

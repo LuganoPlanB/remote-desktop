@@ -19,8 +19,10 @@ is https://github.com/dyne/musl. The installed README identifies musl 1.2.5.
 ```sh
 tools/build-host                 # populate source-cache, then build
 tools/build-host --offline       # verify all cached archives and build
-tools/check deps                 # fresh offline build and fifteen checks
+tools/check deps                 # fresh offline build and sixteen checks
 tools/check static               # last dependency build, five static/runtime checks
+tools/check scene                # real wl_shm/xdg-shell clients, six integration checks
+tools/check windows              # application lifecycle, three integration checks
 tools/check all                  # fresh offline build and every delivered group
 build/host/ssh-wayremote-host    # prints compiled component versions
 ```
@@ -57,6 +59,8 @@ subtree additionally requires a receipt of its exact configure command and
 configuration-file hashes. Changed, incomplete or unreceipted configurations
 fail before their outputs are reused. Receipt writes follow successful setup;
 successful Meson regeneration during compilation refreshes its receipt.
+Focused static/scene checks use the same guarded offline builder before running
+tests, so application Meson regeneration also refreshes its validated receipt.
 
 Recipe or dependency changes require a fresh directory. Recovery never removes
 or resets existing output automatically: retain logs, then select an unused
@@ -75,6 +79,7 @@ paths, then checks target isolation, bad digests, missing offline sources,
 partial/changed extraction, foreign native libraries, disabled features,
 native scanner/musl compiler provenance, unmarked/legacy build identities,
 changed recipes/configurations, absent receipts and valid repeated reuse.
+An application Meson regeneration regression checks subsequent receipt reuse.
 Counts refer to these project checks;
 upstream dependency test suites are not executed. Build commands and full Meson
 logs, compile databases and generated feature header remain in each build tree.
@@ -110,3 +115,51 @@ verify/extract that source archive into a private directory, compile
 against the extracted root. Preserve the resulting output hash and notices.
 The fallback pointer in `host/cursor.h` is an original geometric drawing for
 this project, independent of cursor themes.
+
+`ssh-wayremote-host --desktop` runs the foreground compositor on the private
+`wayremote-0` socket under an existing owner-only `XDG_RUNTIME_DIR`. It uses one
+1280x720 scale-1 headless output with Pixman, SHM, a #204080 background, xdg-shell,
+subcompositor and a seat without physical input discovery. No parent display is
+used. READY is published after the first successful composed buffer commit.
+SIGINT and SIGTERM cleanly stop; SIGUSR1 is a diagnostic output unplug.
+`--desktop --snapshots DIR` saves committed buffers as diagnostic RGB PPMs in
+an existing directory. `--desktop --fail-init` exercises failed initialization.
+
+`tools/check scene --build-dir DIR` builds and runs the scene checks against an
+existing dependency tree. Tests use short private runtime paths and isolated
+bubblewrap filesystems with private scratch SHM, without GPU/display/assets.
+Two real wl_shm/xdg-shell connections draw three successive colors, acknowledge
+configure and receive monotonic frame callbacks. Every committed image is
+compared byte for byte with an independent 1280x720 RGB oracle in order.
+The checks cover map/unmap/destroy, empty-scene reconnect, live output unplug,
+failed init/first snapshot without readiness, private socket collision, and
+socket/listener/fd teardown. Logs and committed PPMs are retained in each build's
+`scene-evidence/`; focused command output names their exact paths. Dependency
+and static checks remain part of `tools/check all`.
+
+`--desktop -- PROGRAM ARG...` launches an initial app directly, without a shell.
+The host sets its private `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`, removes parent
+display/socket overrides, redirects all app standard streams to `/dev/null`,
+closes other inherited descriptors, and resets signal masks and dispositions.
+The application and its fonts must exist on the host. Initial exec/setup failure
+withholds READY and tears down the display. Subsequent launch failures are
+reported without stopping the compositor. Exiting the final window leaves the
+desktop ready for another launch. Managed direct children are reaped.
+
+The seat uses the embedded US keymap. New windows receive focus; Alt+F1 cycles
+mapped windows, close selects a remaining window, and Alt+Escape is delivered
+to the app. Popups remain within their parent's scene subtree. Move/resize
+requests require a valid pointer-grab serial. The transport-independent owner
+operations are declared in `host/desktop.h`; `host/apps.h` exposes asynchronous
+exec outcome notification for the owner.
+
+The foreground diagnostic options `--test-control PATH` (private FIFO) and
+`--test-control-fd FD` consume bounded newline records with tab-separated fields:
+`spawn` plus an argv, `motion X Y`, `button CODE STATE`, `key CODE STATE`, and
+`close`. This test adapter is separate from the future session protocol; the
+owner operation accepts the original argv including empty strings and newlines.
+Tests drive real Wayland keyboard/pointer events and genuine xdg requests, compare
+eight named actual images at 1280x720 scale 1 with original 3x5 glyphs at font 1x,
+and preserve logs and PPMs under `build/scene-evidence/`. They check literal argv,
+stdio/fd/environment/signal isolation, initial and subsequent exec failure,
+setup failure, focus fallback, reaping and launch after the final window closes.

@@ -2,8 +2,10 @@
 
 The planned client that reuses the reference decoder will be GPL-3.0-or-later.
 The host's own source license is unspecified pending owner selection; the GPL
-texts here apply to the components identified below. No reference implementation
-code has been imported at this stage. Dependency sources are
+texts here apply to the components identified below. The desktop scene and
+listener structure adapts TinyWL from wlroots 0.20.3, commit
+`4748d7d6088bf598e8f0858f128b9d2c99f3f6e0`, `tinywl/tinywl.c` (CC0;
+see `tinywl-LICENSE`). Dependency sources are
 unmodified and pinned by URL and SHA-256 in `tools/sources.json`; the same
 archives populate the offline source cache. Redistributors should retain this
 directory and make the matching source archives available with their build.

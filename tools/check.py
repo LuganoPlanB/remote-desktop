@@ -47,15 +47,23 @@ def deps():
                    dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
 
 
+def build_host(build, log_name):
+    """Use the builder's admission and receipt refresh for focused checks."""
+    log = build / log_name
+    with log.open('wb') as output:
+        result = bounded([ROOT / 'tools/build-host', '--offline', '--build-dir', build],
+                         os.environ.copy(), 120, output)
+    if result:
+        print(f'FAIL host build exit={result}; full log: {log}', file=sys.stderr)
+    return result
+
+
 def static(build=None):
     if build is None:
         selection = ROOT / 'build/last-deps.txt'
         build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
-    log = build / 'static-build.log'
-    with log.open('wb') as output:
-        result = bounded(['meson', 'compile', '-C', build / 'host'], os.environ.copy(), 120, output)
+    result = build_host(build, 'static-build.log')
     if result:
-        print(f'FAIL static build exit={result}; full log: {log}', file=sys.stderr)
         return result
     return bounded([sys.executable, ROOT / 'tests/static.py'],
                    dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
@@ -63,17 +71,45 @@ def static(build=None):
 
 def all_checks():
     result = deps()
-    return result if result else static()
+    if not result:
+        result = static()
+    if not result:
+        result = scene()
+    return result if result else windows()
+
+
+def scene(build=None):
+    if build is None:
+        selection = ROOT / 'build/last-deps.txt'
+        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+    result = build_host(build, 'scene-build.log')
+    if result:
+        return result
+    return bounded([sys.executable, ROOT / 'tests/scene.py'],
+                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
+
+
+def windows(build=None):
+    if build is None:
+        selection = ROOT / 'build/last-deps.txt'
+        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+    result = build_host(build, 'windows-build.log')
+    if result:
+        return result
+    return bounded([sys.executable, ROOT / 'tests/windows.py'],
+                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=['deps', 'static', 'all'])
-    parser.add_argument('--build-dir', type=Path, help='existing dependency build for static checks')
+    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'all'])
+    parser.add_argument('--build-dir', type=Path, help='existing dependency build for static/scene/windows checks')
     args = parser.parse_args()
-    if args.build_dir and args.group != 'static':
-        parser.error('--build-dir applies only to static')
+    if args.build_dir and args.group not in ('static', 'scene', 'windows'):
+        parser.error('--build-dir applies only to static, scene or windows')
     return {'deps': deps, 'static': lambda: static(args.build_dir.resolve() if args.build_dir else None),
+            'scene': lambda: scene(args.build_dir.resolve() if args.build_dir else None),
+            'windows': lambda: windows(args.build_dir.resolve() if args.build_dir else None),
             'all': all_checks}[args.group]()
 
 

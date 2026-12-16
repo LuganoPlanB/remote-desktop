@@ -16,6 +16,9 @@ BUILD = Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
 spec = importlib.util.spec_from_file_location('builder', ROOT / 'tools/native-build.py')
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
+check_spec = importlib.util.spec_from_file_location('checker', ROOT / 'tools/check.py')
+checker = importlib.util.module_from_spec(check_spec)
+check_spec.loader.exec_module(checker)
 
 
 def isolated_env(prefix):
@@ -44,6 +47,21 @@ def audit(prefix):
 
 
 class Dependencies(unittest.TestCase):
+    def test_host_regeneration_preserves_receipt(self):
+        # A real application Meson regeneration must remain reusable by the
+        # guarded builder. Never refresh a receipt around an unvalidated build.
+        out = BUILD / 'host'
+        receipt = json.loads((out / 'build-recipe.json').read_text())
+        files = ['build.ninja', 'meson-private/coredata.dat']
+        self.assertTrue(builder.reuse_configuration(receipt['command'], out, files))
+        # A generated Ninja regeneration dependency: only its mtime changes,
+        # so the pre-build content-based receipt must still validate.
+        os.utime(out / 'meson-private/coredata.dat', None)
+        result = checker.build_host(BUILD, 'host-regeneration.log')
+        self.assertEqual(result, 0, 'see ' + str(BUILD / 'host-regeneration.log'))
+        self.assertIn('Regenerating build files', (BUILD / 'host-regeneration.log').read_text())
+        self.assertTrue(builder.reuse_configuration(receipt['command'], out, files))
+
     def test_unmarked_build_rejected(self):
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             path = Path(directory)

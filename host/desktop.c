@@ -1,0 +1,584 @@
+/* Scene/listener structure adapted from wlroots 0.20.3 tinywl (CC0).
+ * Source: commit 4748d7d6088bf598e8f0858f128b9d2c99f3f6e0, tinywl/tinywl.c. */
+#define _POSIX_C_SOURCE 200809L
+#include "desktop.h"
+#include "apps.h"
+#include "us-keymap.h"
+#include <errno.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <drm_fourcc.h>
+#include <wayland-server-core.h>
+#include <wlr/backend.h>
+#include <wlr/backend/headless.h>
+#include <wlr/render/allocator.h>
+#include <wlr/render/pixman.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_buffer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/interfaces/wlr_keyboard.h>
+#include <wlr/util/edges.h>
+
+enum { WIDTH = 1280, HEIGHT = 720 };
+struct desktop {
+    struct wl_display *display;
+    struct wlr_backend *backend;
+    struct wlr_renderer *renderer;
+    struct wlr_allocator *allocator;
+    struct wlr_scene *scene;
+    struct wlr_output_layout *layout;
+    struct wlr_scene_output_layout *scene_layout;
+    struct wlr_output *output;
+    struct wlr_scene_output *scene_output;
+    struct wlr_seat *seat;
+    struct wlr_keyboard keyboard;
+    struct app_manager apps;
+    struct wl_list windows;
+    struct window *focused, *grabbed;
+    double pointer_x, pointer_y, grab_x, grab_y;
+    struct wlr_box grab_box;
+    uint32_t resize_edges;
+    unsigned control_sequence;
+    bool keyboard_ready, apps_ready, moving, f1_consumed;
+    bool initial_pending;
+    pid_t initial_pid;
+    int control_fd;
+    struct wl_event_source *control;
+    char control_bytes[8192];
+    size_t control_used;
+    struct wl_listener new_output, frame, output_destroy, commit, new_toplevel, new_popup;
+    struct wl_event_source *sigint, *sigterm, *unplug;
+    unsigned maps, unmaps, destroys, commits, callbacks, outputs_destroyed;
+    bool ready, failed, locked, listeners;
+    const char *snapshots;
+};
+struct window {
+    struct wl_list link;
+    struct desktop *desktop;
+    struct wlr_xdg_toplevel *xdg;
+    struct wlr_scene_tree *tree;
+    struct wl_listener map, unmap, commit, destroy, move, resize, maximize, fullscreen;
+};
+static uint32_t milliseconds(void) {
+    struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+}
+static void focus_window(struct desktop *desktop, struct window *window) {
+    if (desktop->focused == window) return;
+    if (desktop->focused) wlr_xdg_toplevel_set_activated(desktop->focused->xdg, false);
+    desktop->focused = window;
+    if (!window) { wlr_seat_keyboard_clear_focus(desktop->seat); return; }
+    wl_list_remove(&window->link); wl_list_insert(&desktop->windows, &window->link);
+    wlr_scene_node_raise_to_top(&window->tree->node);
+    wlr_xdg_toplevel_set_activated(window->xdg, true);
+    wlr_seat_keyboard_notify_enter(desktop->seat, window->xdg->base->surface,
+        desktop->keyboard.keycodes, desktop->keyboard.num_keycodes, &desktop->keyboard.modifiers);
+    printf("FOCUS title=%s\n", window->xdg->title ? window->xdg->title : "");
+}
+void desktop_key(struct desktop *desktop, uint32_t key, bool pressed) {
+    uint32_t time = milliseconds();
+    bool shortcut = key == 59 && ((pressed &&
+        (wlr_keyboard_get_modifiers(&desktop->keyboard) & WLR_MODIFIER_ALT)) || desktop->f1_consumed);
+    if (shortcut) {
+        desktop->f1_consumed = pressed;
+        if (pressed && wl_list_length(&desktop->windows) > 1) {
+            struct window *next = wl_container_of(desktop->windows.prev, next, link);
+            focus_window(desktop, next);
+        }
+        return;
+    }
+    struct wlr_keyboard_key_event event = {.time_msec = time, .keycode = key,
+        .update_state = true, .state = pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED};
+    wlr_keyboard_notify_key(&desktop->keyboard, &event);
+    wlr_seat_keyboard_notify_key(desktop->seat, time, key, event.state);
+    wlr_seat_keyboard_notify_modifiers(desktop->seat, &desktop->keyboard.modifiers);
+}
+static struct window *window_at(struct desktop *desktop, struct wlr_surface **surface,
+        double *sx, double *sy) {
+    struct wlr_scene_node *node = wlr_scene_node_at(&desktop->scene->tree.node,
+        desktop->pointer_x, desktop->pointer_y, sx, sy);
+    if (!node || node->type != WLR_SCENE_NODE_BUFFER) return NULL;
+    struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
+    if (!scene_surface) return NULL;
+    *surface = scene_surface->surface;
+    struct wlr_scene_tree *tree = node->parent;
+    while (tree && !tree->node.data) tree = tree->node.parent;
+    return tree ? tree->node.data : NULL;
+}
+void desktop_pointer_motion(struct desktop *desktop, double x, double y) {
+    desktop->pointer_x = x; desktop->pointer_y = y;
+    if (desktop->grabbed) {
+        struct window *window = desktop->grabbed;
+        if (desktop->moving) {
+            wlr_scene_node_set_position(&window->tree->node, (int)(x - desktop->grab_x), (int)(y - desktop->grab_y));
+        } else {
+            int left = desktop->grab_box.x, top = desktop->grab_box.y;
+            int right = left + desktop->grab_box.width, bottom = top + desktop->grab_box.height;
+            int edge_x = (int)(x - desktop->grab_x), edge_y = (int)(y - desktop->grab_y);
+            if (desktop->resize_edges & WLR_EDGE_LEFT) left = edge_x < right ? edge_x : right - 1;
+            if (desktop->resize_edges & WLR_EDGE_RIGHT) right = edge_x > left ? edge_x : left + 1;
+            if (desktop->resize_edges & WLR_EDGE_TOP) top = edge_y < bottom ? edge_y : bottom - 1;
+            if (desktop->resize_edges & WLR_EDGE_BOTTOM) bottom = edge_y > top ? edge_y : top + 1;
+            wlr_scene_node_set_position(&window->tree->node, left - window->xdg->base->geometry.x,
+                top - window->xdg->base->geometry.y);
+            wlr_xdg_toplevel_set_size(window->xdg, right - left, bottom - top);
+        }
+        return;
+    }
+    struct wlr_surface *surface = NULL; double sx, sy;
+    if (window_at(desktop, &surface, &sx, &sy)) {
+        wlr_seat_pointer_notify_enter(desktop->seat, surface, sx, sy);
+        wlr_seat_pointer_notify_motion(desktop->seat, milliseconds(), sx, sy);
+    } else wlr_seat_pointer_clear_focus(desktop->seat);
+    wlr_seat_pointer_notify_frame(desktop->seat);
+}
+void desktop_pointer_button(struct desktop *desktop, uint32_t button, bool pressed) {
+    if (pressed) {
+        struct wlr_surface *surface = NULL; double sx, sy;
+        struct window *window = window_at(desktop, &surface, &sx, &sy);
+        if (window) focus_window(desktop, window);
+    }
+    wlr_seat_pointer_notify_button(desktop->seat, milliseconds(), button,
+        pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+    wlr_seat_pointer_notify_frame(desktop->seat);
+    if (!pressed) { desktop->grabbed = NULL; desktop_pointer_motion(desktop, desktop->pointer_x, desktop->pointer_y); }
+}
+void desktop_close_focused(struct desktop *desktop) {
+    if (desktop->focused) wlr_xdg_toplevel_send_close(desktop->focused->xdg);
+}
+int desktop_spawn(struct desktop *desktop, char *const argv[], pid_t *pid) {
+    return apps_spawn(&desktop->apps, argv, pid);
+}
+static void request_move(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, move);
+    struct wlr_xdg_toplevel_move_event *event = data;
+    struct desktop *desktop = window->desktop;
+    if (!wlr_seat_validate_pointer_grab_serial(desktop->seat, window->xdg->base->surface, event->serial)) return;
+    desktop->grabbed = window; desktop->moving = true;
+    desktop->grab_x = desktop->pointer_x - window->tree->node.x;
+    desktop->grab_y = desktop->pointer_y - window->tree->node.y;
+    puts("REQUEST move accepted");
+}
+static void request_resize(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, resize);
+    struct wlr_xdg_toplevel_resize_event *event = data;
+    struct desktop *desktop = window->desktop;
+    if (!wlr_seat_validate_pointer_grab_serial(desktop->seat, window->xdg->base->surface, event->serial)) return;
+    desktop->grabbed = window; desktop->moving = false; desktop->resize_edges = event->edges;
+    desktop->grab_box = window->xdg->base->geometry;
+    desktop->grab_box.x += window->tree->node.x; desktop->grab_box.y += window->tree->node.y;
+    desktop->grab_x = desktop->pointer_x - (desktop->grab_box.x + ((event->edges & WLR_EDGE_RIGHT) ? desktop->grab_box.width : 0));
+    desktop->grab_y = desktop->pointer_y - (desktop->grab_box.y + ((event->edges & WLR_EDGE_BOTTOM) ? desktop->grab_box.height : 0));
+    puts("REQUEST resize accepted");
+}
+static void request_maximize(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, maximize);
+    if (window->xdg->base->initialized) wlr_xdg_surface_schedule_configure(window->xdg->base);
+}
+static void request_fullscreen(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, fullscreen);
+    if (window->xdg->base->initialized) wlr_xdg_surface_schedule_configure(window->xdg->base);
+}
+static void window_map(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, map);
+    window->desktop->maps++;
+    wl_list_insert(&window->desktop->windows, &window->link);
+    focus_window(window->desktop, window);
+    printf("MAP count=%u\n", window->desktop->maps);
+}
+static void window_unmap(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, unmap);
+    window->desktop->unmaps++;
+    struct desktop *desktop = window->desktop;
+    wl_list_remove(&window->link); wl_list_init(&window->link);
+    if (desktop->grabbed == window) desktop->grabbed = NULL;
+    if (desktop->focused == window) {
+        desktop->focused = NULL;
+        if (!wl_list_empty(&desktop->windows)) {
+            struct window *next = wl_container_of(desktop->windows.next, next, link);
+            focus_window(desktop, next);
+        } else wlr_seat_keyboard_clear_focus(desktop->seat);
+    }
+    printf("UNMAP count=%u\n", window->desktop->unmaps);
+}
+static void window_commit(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, commit);
+    if (window->xdg->base->initial_commit)
+        wlr_xdg_toplevel_set_size(window->xdg, 0, 0);
+}
+static void window_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, destroy);
+    window->desktop->destroys++;
+    wl_list_remove(&window->map.link);
+    wl_list_remove(&window->unmap.link);
+    wl_list_remove(&window->commit.link);
+    wl_list_remove(&window->destroy.link);
+    wl_list_remove(&window->move.link); wl_list_remove(&window->resize.link);
+    wl_list_remove(&window->maximize.link); wl_list_remove(&window->fullscreen.link);
+    /* The scene xdg helper owns its nodes and destroys them with the surface. */
+    free(window);
+}
+static void new_toplevel(struct wl_listener *listener, void *data) {
+    struct desktop *desktop = wl_container_of(listener, desktop, new_toplevel);
+    struct window *window = calloc(1, sizeof(*window));
+    if (!window) { desktop->failed = true; wl_display_terminate(desktop->display); return; }
+    window->desktop = desktop;
+    wl_list_init(&window->link);
+    window->xdg = data;
+    window->tree = wlr_scene_xdg_surface_create(&desktop->scene->tree, window->xdg->base);
+    if (!window->tree) {
+        free(window); desktop->failed = true; wl_display_terminate(desktop->display); return;
+    }
+    window->xdg->base->data = window->tree;
+    window->tree->node.data = window;
+    wlr_scene_node_set_position(&window->tree->node, 40, 50);
+    window->map.notify = window_map;
+    wl_signal_add(&window->xdg->base->surface->events.map, &window->map);
+    window->unmap.notify = window_unmap;
+    wl_signal_add(&window->xdg->base->surface->events.unmap, &window->unmap);
+    window->commit.notify = window_commit;
+    wl_signal_add(&window->xdg->base->surface->events.commit, &window->commit);
+    window->destroy.notify = window_destroy;
+    wl_signal_add(&window->xdg->events.destroy, &window->destroy);
+    window->move.notify = request_move; wl_signal_add(&window->xdg->events.request_move, &window->move);
+    window->resize.notify = request_resize; wl_signal_add(&window->xdg->events.request_resize, &window->resize);
+    window->maximize.notify = request_maximize; wl_signal_add(&window->xdg->events.request_maximize, &window->maximize);
+    window->fullscreen.notify = request_fullscreen; wl_signal_add(&window->xdg->events.request_fullscreen, &window->fullscreen);
+}
+struct popup {
+    struct wlr_xdg_popup *xdg;
+    struct wl_listener commit, destroy;
+};
+static void popup_commit(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct popup *popup = wl_container_of(listener, popup, commit);
+    if (popup->xdg->base->initial_commit) wlr_xdg_surface_schedule_configure(popup->xdg->base);
+}
+static void popup_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct popup *popup = wl_container_of(listener, popup, destroy);
+    wl_list_remove(&popup->commit.link); wl_list_remove(&popup->destroy.link); free(popup);
+}
+static void new_popup(struct wl_listener *listener, void *data) {
+    struct desktop *desktop = wl_container_of(listener, desktop, new_popup);
+    struct wlr_xdg_popup *xdg = data;
+    struct wlr_xdg_surface *parent = wlr_xdg_surface_try_from_wlr_surface(xdg->parent);
+    struct popup *popup = calloc(1, sizeof(*popup));
+    if (!popup || !parent || !parent->data) { free(popup); desktop->failed = true; wl_display_terminate(desktop->display); return; }
+    popup->xdg = xdg;
+    xdg->base->data = wlr_scene_xdg_surface_create(parent->data, xdg->base);
+    if (!xdg->base->data) { free(popup); desktop->failed = true; wl_display_terminate(desktop->display); return; }
+    popup->commit.notify = popup_commit; wl_signal_add(&xdg->base->surface->events.commit, &popup->commit);
+    popup->destroy.notify = popup_destroy; wl_signal_add(&xdg->events.destroy, &popup->destroy);
+}
+/* Optional diagnostic snapshots are copies of successful output commits, never
+ * borrowed buffers. Tests independently compare every RGB byte. */
+static void output_commit(struct wl_listener *listener, void *data) {
+    struct desktop *desktop = wl_container_of(listener, desktop, commit);
+    struct wlr_output_event_commit *event = data;
+    if (!(event->state->committed & WLR_OUTPUT_STATE_BUFFER)) return;
+    desktop->commits++;
+    if (!desktop->snapshots) return;
+    void *pixels; uint32_t format; size_t stride;
+    struct wlr_buffer *buffer = event->state->buffer;
+    if (!buffer || !wlr_buffer_begin_data_ptr_access(buffer,
+            WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &stride)) goto fail;
+    bool ok = buffer->width == WIDTH && buffer->height == HEIGHT &&
+        stride >= WIDTH * 4 && (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_ARGB8888);
+    char path[4096]; FILE *file = NULL;
+    if (ok && snprintf(path, sizeof(path), "%s/%06u.ppm", desktop->snapshots,
+            desktop->commits) < (int)sizeof(path)) file = fopen(path, "wb");
+    ok = ok && file;
+    if (ok) {
+        ok = fprintf(file, "P6\n%d %d\n255\n", WIDTH, HEIGHT) > 0;
+        for (int y = 0; y < HEIGHT && ok; y++) {
+            unsigned char rgb[WIDTH * 3];
+            for (int x = 0; x < WIDTH; x++) {
+                uint32_t pixel;
+                memcpy(&pixel, (char *)pixels + y * stride + x * 4, 4);
+                rgb[x * 3] = pixel >> 16; rgb[x * 3 + 1] = pixel >> 8; rgb[x * 3 + 2] = pixel;
+            }
+            ok = fwrite(rgb, sizeof(rgb), 1, file) == 1;
+        }
+    }
+    if (file && fclose(file) != 0) ok = false;
+    wlr_buffer_end_data_ptr_access(buffer);
+    if (ok) return;
+fail:
+    desktop->failed = true;
+    wl_display_terminate(desktop->display);
+}
+static void output_frame(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct desktop *desktop = wl_container_of(listener, desktop, frame);
+    if (!wlr_scene_output_commit(desktop->scene_output, NULL)) {
+        desktop->failed = true; wl_display_terminate(desktop->display); return;
+    }
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    wlr_scene_output_send_frame_done(desktop->scene_output, &now);
+    desktop->callbacks++;
+    if (!desktop->ready && desktop->commits && !desktop->failed && !desktop->initial_pending) {
+        desktop->ready = true;
+        printf("READY wayland=wayremote-0 size=1280x720 scale=1 outputs=1 pid=%ld\n", (long)getpid());
+    }
+}
+static void output_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct desktop *desktop = wl_container_of(listener, desktop, output_destroy);
+    if (desktop->locked) {
+        wlr_output_lock_software_cursors(desktop->output, false);
+        wlr_output_lock_attach_render(desktop->output, false);
+        desktop->locked = false;
+    }
+    wl_list_remove(&desktop->frame.link);
+    wl_list_remove(&desktop->commit.link);
+    wl_list_remove(&desktop->output_destroy.link);
+    desktop->output = NULL;
+    desktop->outputs_destroyed++;
+    wl_display_terminate(desktop->display);
+}
+static void new_output(struct wl_listener *listener, void *data) {
+    struct desktop *desktop = wl_container_of(listener, desktop, new_output);
+    struct wlr_output *output = data;
+    if (desktop->output || !wlr_output_init_render(output, desktop->allocator, desktop->renderer))
+        goto fail;
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, true);
+    wlr_output_state_set_custom_mode(&state, WIDTH, HEIGHT, 60000);
+    wlr_output_state_set_scale(&state, 1);
+    bool ok = wlr_output_commit_state(output, &state);
+    wlr_output_state_finish(&state);
+    if (!ok) goto fail;
+    desktop->output = output;
+    wlr_output_lock_attach_render(output, true);
+    wlr_output_lock_software_cursors(output, true);
+    desktop->locked = true;
+    desktop->frame.notify = output_frame;
+    wl_signal_add(&output->events.frame, &desktop->frame);
+    desktop->commit.notify = output_commit;
+    wl_signal_add(&output->events.commit, &desktop->commit);
+    desktop->output_destroy.notify = output_destroy;
+    wl_signal_add(&output->events.destroy, &desktop->output_destroy);
+    struct wlr_output_layout_output *layout_output = wlr_output_layout_add(desktop->layout, output, 0, 0);
+    desktop->scene_output = wlr_scene_output_create(desktop->scene, output);
+    if (!layout_output || !desktop->scene_output) goto fail;
+    wlr_scene_output_layout_add_output(desktop->scene_layout, layout_output, desktop->scene_output);
+    return;
+fail:
+    desktop->failed = true;
+    wl_display_terminate(desktop->display);
+}
+static int stop_signal(int signal_number, void *data) {
+    (void)signal_number;
+    struct desktop *desktop = data;
+    wl_display_terminate(desktop->display);
+    return 0;
+}
+static int unplug_signal(int signal_number, void *data) {
+    (void)signal_number;
+    struct desktop *desktop = data;
+    if (desktop->output) wlr_output_destroy(desktop->output);
+    return 0;
+}
+static int count_fds(void) {
+    int count = 0;
+    for (int fd = 0; fd < 256; fd++) if (fcntl(fd, F_GETFD) >= 0) count++;
+    return count;
+}
+static void initial_exec_result(void *data, pid_t pid, int error) {
+    struct desktop *desktop = data;
+    if (desktop->initial_pending && desktop->initial_pid == pid) {
+        desktop->initial_pending = false;
+        if (error) { desktop->failed = true; wl_display_terminate(desktop->display); }
+        else if (desktop->output) wlr_output_schedule_frame(desktop->output);
+    }
+}
+/* A bounded, foreground-only diagnostic adapter. It calls owner operations;
+ * it is not the session transport. Each line is a verb and tab-separated argv. */
+static void control_line(struct desktop *desktop, char *line) {
+    char *fields[65]; size_t count = 0;
+    for (char *field = line; field && count < 65;) {
+        fields[count++] = field;
+        char *next = strchr(field, '\t');
+        if (next) *next++ = 0;
+        field = next;
+    }
+    int error = EINVAL;
+    if (count < 65 && count > 1 && !strcmp(fields[0], "spawn")) {
+        fields[count] = NULL; pid_t pid;
+        error = desktop_spawn(desktop, fields + 1, &pid);
+        if (!error) printf("SPAWN pid=%ld\n", (long)pid);
+    } else if (count == 1 && !strcmp(fields[0], "close")) { desktop_close_focused(desktop); error = 0; }
+    else if (count == 3) {
+        char *end_x, *end_y;
+        long x = strtol(fields[1], &end_x, 10), y = strtol(fields[2], &end_y, 10);
+        if (*fields[1] && *fields[2] && !*end_x && !*end_y && x >= 0 && x <= 4096 && y >= 0 && y <= 4096) {
+            if (!strcmp(fields[0], "motion")) { desktop_pointer_motion(desktop, x, y); error = 0; }
+            else if (!strcmp(fields[0], "button") && y <= 1) { desktop_pointer_button(desktop, (uint32_t)x, y); error = 0; }
+            else if (!strcmp(fields[0], "key") && x < 768 && y <= 1) { desktop_key(desktop, (uint32_t)x, y); error = 0; }
+        }
+    }
+    printf("CONTROL sequence=%u errno=%d\n", ++desktop->control_sequence, error);
+}
+static int control_ready(int fd, uint32_t mask, void *data) {
+    (void)mask;
+    struct desktop *desktop = data;
+    for (unsigned budget = 0; budget < 4096; budget++) {
+        char byte; ssize_t n = read(fd, &byte, 1);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno == EAGAIN) return 0;
+        if (n <= 0) {
+            wl_event_source_remove(desktop->control); desktop->control = NULL;
+            close(desktop->control_fd); desktop->control_fd = -1; return 0;
+        }
+        if (byte == '\n') {
+            desktop->control_bytes[desktop->control_used] = 0;
+            control_line(desktop, desktop->control_bytes); desktop->control_used = 0;
+        } else if (!byte || desktop->control_used == sizeof(desktop->control_bytes) - 1) {
+            desktop->failed = true; wl_display_terminate(desktop->display); return 0;
+        } else desktop->control_bytes[desktop->control_used++] = byte;
+    }
+    return 0;
+}
+int desktop_main(int argc, char **argv) {
+    int baseline_fds = count_fds();
+    struct desktop desktop = {.control_fd = -1};
+    wl_list_init(&desktop.windows);
+    char **startup = NULL;
+    bool inject_failure = false;
+    bool inherited_control = false;
+    for (int i = 0; i < argc; i++) {
+        if (!strcmp(argv[i], "--snapshots") && i + 1 < argc) desktop.snapshots = argv[++i];
+        else if (!strcmp(argv[i], "--fail-init")) inject_failure = true;
+        else if (!strcmp(argv[i], "--test-control-fd") && i + 1 < argc) {
+            char *end; long fd = strtol(argv[++i], &end, 10);
+            if (*end || fd < 3 || fd > 65535) return 2;
+            desktop.control_fd = (int)fd;
+            inherited_control = true;
+        } else if (!strcmp(argv[i], "--test-control") && i + 1 < argc) {
+            const char *path = argv[++i]; struct stat info;
+            if (lstat(path, &info) || !S_ISFIFO(info.st_mode) || info.st_uid != getuid() || (info.st_mode & 0077)) return 2;
+            desktop.control_fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+            if (desktop.control_fd < 0) return 2;
+        } else if (!strcmp(argv[i], "--") && i + 1 < argc) { startup = argv + i + 1; break; }
+        else { fprintf(stderr, "usage: --desktop [--snapshots DIR] [--fail-init]\n"); return 2; }
+    }
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    struct stat runtime_stat;
+    if (!runtime || runtime[0] != '/' || strlen(runtime) + sizeof("/wayremote-0") > 108 ||
+            lstat(runtime, &runtime_stat) != 0 || !S_ISDIR(runtime_stat.st_mode) ||
+            runtime_stat.st_uid != getuid() || (runtime_stat.st_mode & 0077)) {
+        fprintf(stderr, "desktop requires a private owner-only XDG_RUNTIME_DIR and short socket path\n");
+        return 1;
+    }
+    desktop.display = wl_display_create();
+    if (!desktop.display) goto cleanup;
+    struct wl_event_loop *loop = wl_display_get_event_loop(desktop.display);
+    if (desktop.control_fd >= 0) {
+        int flags = fcntl(desktop.control_fd, F_GETFL);
+        if (flags < 0 || fcntl(desktop.control_fd, F_SETFL, flags | O_NONBLOCK) < 0) goto cleanup;
+        desktop.control = wl_event_loop_add_fd(loop, desktop.control_fd, WL_EVENT_READABLE, control_ready, &desktop);
+        if (!desktop.control) goto cleanup;
+        /* This inherited diagnostic descriptor is consumed and closed here. */
+        if (inherited_control) baseline_fds--;
+    }
+    desktop.backend = wlr_headless_backend_create(loop);
+    desktop.renderer = wlr_pixman_renderer_create();
+    if (!desktop.backend || !desktop.renderer ||
+            !wlr_renderer_init_wl_display(desktop.renderer, desktop.display)) goto cleanup;
+    desktop.allocator = wlr_allocator_autocreate(desktop.backend, desktop.renderer);
+    desktop.scene = wlr_scene_create();
+    desktop.layout = wlr_output_layout_create(desktop.display);
+    if (!desktop.allocator || !desktop.scene || !desktop.layout) goto cleanup;
+    desktop.scene_layout = wlr_scene_attach_output_layout(desktop.scene, desktop.layout);
+    desktop.seat = wlr_seat_create(desktop.display, "seat0");
+    if (!desktop.scene_layout || !desktop.seat ||
+            !wlr_compositor_create(desktop.display, 6, desktop.renderer) ||
+            !wlr_subcompositor_create(desktop.display) ||
+            !wlr_data_device_manager_create(desktop.display)) goto cleanup;
+    static const struct wlr_keyboard_impl keyboard_impl = {.name = "wayremote"};
+    wlr_keyboard_init(&desktop.keyboard, &keyboard_impl, "wayremote");
+    desktop.keyboard_ready = true;
+    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_DEFAULT_INCLUDES | XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
+    struct xkb_keymap *keymap = context ? xkb_keymap_new_from_string(context, default_keymap,
+        XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
+    bool keymap_ok = keymap && wlr_keyboard_set_keymap(&desktop.keyboard, keymap);
+    xkb_keymap_unref(keymap); xkb_context_unref(context);
+    if (!keymap_ok) goto cleanup;
+    wlr_seat_set_keyboard(desktop.seat, &desktop.keyboard);
+    wlr_seat_set_capabilities(desktop.seat, WL_SEAT_CAPABILITY_KEYBOARD | WL_SEAT_CAPABILITY_POINTER);
+    if (!apps_init(&desktop.apps, loop, runtime)) goto cleanup;
+    desktop.apps_ready = true;
+    desktop.apps.exec_result = initial_exec_result; desktop.apps.result_data = &desktop;
+    const float color[4] = {32.0f / 255, 64.0f / 255, 128.0f / 255, 1};
+    if (!wlr_scene_rect_create(&desktop.scene->tree, WIDTH, HEIGHT, color)) goto cleanup;
+    struct wlr_xdg_shell *shell = wlr_xdg_shell_create(desktop.display, 3);
+    if (!shell) goto cleanup;
+    desktop.new_toplevel.notify = new_toplevel;
+    wl_signal_add(&shell->events.new_toplevel, &desktop.new_toplevel);
+    desktop.new_popup.notify = new_popup;
+    wl_signal_add(&shell->events.new_popup, &desktop.new_popup);
+    desktop.new_output.notify = new_output;
+    wl_signal_add(&desktop.backend->events.new_output, &desktop.new_output);
+    desktop.listeners = true;
+    desktop.sigint = wl_event_loop_add_signal(loop, SIGINT, stop_signal, &desktop);
+    desktop.sigterm = wl_event_loop_add_signal(loop, SIGTERM, stop_signal, &desktop);
+    /* Foreground diagnostic unplug, distinct from graceful process shutdown. */
+    desktop.unplug = wl_event_loop_add_signal(loop, SIGUSR1, unplug_signal, &desktop);
+    if (!desktop.sigint || !desktop.sigterm || !desktop.unplug ||
+            wl_display_add_socket(desktop.display, "wayremote-0") != 0 || inject_failure ||
+            !wlr_headless_add_output(desktop.backend, WIDTH, HEIGHT) ||
+            !wlr_backend_start(desktop.backend) || desktop.failed) goto cleanup;
+    if (startup) {
+        desktop.initial_pending = true;
+        if (desktop_spawn(&desktop, startup, &desktop.initial_pid)) goto cleanup;
+    }
+    wl_display_run(desktop.display);
+cleanup:
+    if (desktop.display) wl_display_destroy_clients(desktop.display);
+    if (desktop.apps_ready) apps_finish(&desktop.apps);
+    if (desktop.keyboard_ready) wlr_keyboard_finish(&desktop.keyboard);
+    if (desktop.control) wl_event_source_remove(desktop.control);
+    if (desktop.control_fd >= 0) close(desktop.control_fd);
+    if (desktop.sigint) wl_event_source_remove(desktop.sigint);
+    if (desktop.sigterm) wl_event_source_remove(desktop.sigterm);
+    if (desktop.unplug) wl_event_source_remove(desktop.unplug);
+    if (desktop.listeners) {
+        wl_list_remove(&desktop.new_toplevel.link);
+        wl_list_remove(&desktop.new_popup.link);
+        wl_list_remove(&desktop.new_output.link);
+    }
+    if (desktop.backend) wlr_backend_destroy(desktop.backend);
+    if (desktop.scene) wlr_scene_node_destroy(&desktop.scene->tree.node);
+    if (desktop.layout) wlr_output_layout_destroy(desktop.layout);
+    if (desktop.allocator) wlr_allocator_destroy(desktop.allocator);
+    if (desktop.renderer) wlr_renderer_destroy(desktop.renderer);
+    if (desktop.display) wl_display_destroy(desktop.display);
+    int remaining_fds = count_fds();
+    printf("STOP maps=%u unmaps=%u destroys=%u commits=%u callbacks=%u outputs_destroyed=%u fds_before=%d fds_after=%d\n",
+        desktop.maps, desktop.unmaps, desktop.destroys, desktop.commits,
+        desktop.callbacks, desktop.outputs_destroyed, baseline_fds, remaining_fds);
+    return desktop.ready && !desktop.failed && baseline_fds == remaining_fds ? 0 : 1;
+}
