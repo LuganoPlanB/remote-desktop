@@ -11,6 +11,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def selected_build():
+    selection = ROOT / 'build/last-deps.txt'
+    if selection.exists():
+        return Path(selection.read_text().strip())
+    return ROOT / ('build' if (ROOT / 'build/build-inputs.json').exists() else 'build/host-build')
+
+
 def bounded(args, env, timeout, output=None):
     # This process owns a newly created session/group, including build children.
     process = subprocess.Popen(args, cwd=ROOT, env=env, stdout=output,
@@ -49,7 +56,8 @@ def deps():
 
 def build_host(build, log_name):
     """Use the builder's admission and receipt refresh for focused checks."""
-    log = build / log_name
+    (ROOT / 'build').mkdir(exist_ok=True)
+    log = (build if (build / 'build-inputs.json').exists() else ROOT / 'build') / log_name
     with log.open('wb') as output:
         result = bounded([ROOT / 'tools/build-host', '--offline', '--build-dir', build],
                          os.environ.copy(), 120, output)
@@ -60,8 +68,7 @@ def build_host(build, log_name):
 
 def static(build=None):
     if build is None:
-        selection = ROOT / 'build/last-deps.txt'
-        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+        build = selected_build()
     result = build_host(build, 'static-build.log')
     if result:
         return result
@@ -91,13 +98,16 @@ def all_checks():
         result = pacing()
     if not result:
         result=viewer()
-    return result if result else input_checks()
+    if not result:
+        result = input_checks()
+    if not result:
+        result = payload()
+    return result if result else ssh_checks()
 
 
 def scene(build=None):
     if build is None:
-        selection = ROOT / 'build/last-deps.txt'
-        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+        build = selected_build()
     result = build_host(build, 'scene-build.log')
     if result:
         return result
@@ -107,8 +117,7 @@ def scene(build=None):
 
 def windows(build=None):
     if build is None:
-        selection = ROOT / 'build/last-deps.txt'
-        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+        build = selected_build()
     result = build_host(build, 'windows-build.log')
     if result:
         return result
@@ -118,10 +127,10 @@ def windows(build=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input', 'all'])
+    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input', 'payload', 'ssh', 'all'])
     parser.add_argument('--build-dir', type=Path, help='existing dependency build for static/scene/windows/owner/relay/signals/capture/wire/pacing checks')
     args = parser.parse_args()
-    if args.build_dir and args.group not in ('static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input'):
+    if args.build_dir and args.group not in ('static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input', 'payload', 'ssh'):
         parser.error('--build-dir applies only to static, scene, windows, owner, relay, signals, capture, wire or pacing')
     return {'deps': deps, 'static': lambda: static(args.build_dir.resolve() if args.build_dir else None),
             'scene': lambda: scene(args.build_dir.resolve() if args.build_dir else None),
@@ -134,13 +143,14 @@ def main():
             'pacing': lambda: pacing(args.build_dir.resolve() if args.build_dir else None),
             'viewer': lambda: viewer(args.build_dir.resolve() if args.build_dir else None),
             'input': lambda: input_checks(args.build_dir.resolve() if args.build_dir else None),
+            'payload': lambda: payload(args.build_dir.resolve() if args.build_dir else None),
+            'ssh': lambda: ssh_checks(args.build_dir.resolve() if args.build_dir else None),
             'all': all_checks}[args.group]()
 
 
 def owner(build=None, group='owner'):
     if build is None:
-        selection = ROOT / 'build/last-deps.txt'
-        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+        build = selected_build()
     result = build_host(build, group + '-build.log')
     if result:
         return result
@@ -171,8 +181,11 @@ def pacing(build=None):
 
 def viewer(build=None,group='viewer'):
     (ROOT / 'build').mkdir(exist_ok=True)
+    command = [sys.executable, ROOT / 'tools/build-client', '--offline']
+    if build is not None:
+        command += ['--host-build-dir', build]
     with (ROOT / 'build/client-build.log').open('wb') as output:
-        result = bounded([sys.executable, ROOT / 'tools/build-client', '--offline'],
+        result = bounded(command,
                          os.environ.copy(), 600, output)
     if result:
         print('FAIL client build; full log: build/client-build.log', file=sys.stderr)
@@ -184,10 +197,48 @@ def input_checks(build=None):
     return viewer(build,'input')
 
 
+def payload(build=None):
+    (ROOT / 'build').mkdir(exist_ok=True)
+    if build is None:
+        build = selected_build()
+    with (ROOT / 'build/payload-build.log').open('wb') as output:
+        result = bounded([sys.executable, ROOT / 'tools/build-client', '--offline',
+                          '--host-build-dir', build], os.environ.copy(), 600, output)
+    if result:
+        print('FAIL payload build; full log: build/payload-build.log', file=sys.stderr)
+        return result
+    return bounded([sys.executable, ROOT / 'tests/payload.py'],
+                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 180)
+
+
+def ssh_checks(build=None):
+    build = build or selected_build()
+    (ROOT / 'build').mkdir(exist_ok=True)
+    with (ROOT / 'build/ssh-build.log').open('wb') as output:
+        result = bounded([sys.executable, ROOT / 'tools/build-client', '--offline',
+                          '--host-build-dir', build], os.environ.copy(), 600, output)
+    if result:
+        print('FAIL SSH client build; full log: build/ssh-build.log', file=sys.stderr)
+        return result
+    # Mount only toolchain/runtime libraries and project deliverables. Real user
+    # homes, credentials, network and account databases are absent.
+    return bounded(['bwrap', '--unshare-all', '--die-with-parent', '--new-session',
+                    '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
+                    '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib',
+                    '--symlink', 'usr/lib64', '/lib64',
+                    '--ro-bind', str(ROOT), str(ROOT), '--bind', str(build), str(build),
+                    '--tmpfs', '/tmp', '--tmpfs', '/run', '--tmpfs', '/etc',
+                    '--dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc',
+                    '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin:/usr/sbin',
+                    '--setenv', 'LANG', 'C.UTF-8', '--setenv', 'HOME', '/tmp/local',
+                    '--setenv', 'SSH_WAYREMOTE_TEST_BUILD', str(build),
+                    '--setenv', 'SSH_WAYREMOTE_TEST_PARENT_PID_NS', os.readlink('/proc/self/ns/pid'),
+                    '--', sys.executable, ROOT / 'tests/ssh.py'], os.environ.copy(), 240)
+
+
 def capture(build=None):
     if build is None:
-        selection = ROOT / 'build/last-deps.txt'
-        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+        build = selected_build()
     result = build_host(build, 'capture-build.log')
     if not result:
         result = bounded([build / 'host/capture-unit'], os.environ.copy(), 10)

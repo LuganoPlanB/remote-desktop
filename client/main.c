@@ -2,6 +2,8 @@
 #include "frontend.h"
 #include "decoder.h"
 #include "input.h"
+#include "payload.h"
+#include "ssh.h"
 #include "../common/protocol.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -10,10 +12,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t interrupted;
+static bool remote_viewer;
 static void interrupt(int n) { (void)n; interrupted=1; }
+static void shield_transport(void) {
+    if(remote_viewer) {
+        /* Retain the controlling terminal for OpenSSH trust/authentication.
+         * Only the viewer handles foreground-group SIGINT and sends QUIT. */
+        sigset_t blocked;sigemptyset(&blocked);sigaddset(&blocked,SIGINT);
+        if(sigprocmask(SIG_BLOCK,&blocked,NULL)) _exit(1);
+    } else {setpgid(0,0);signal(SIGINT,SIG_IGN);}
+}
 struct channel { unsigned char instance[16],lease[16],queue[65536]; size_t used; bool failed; };
 static void record(struct channel *c,unsigned type,const void *bytes,size_t size) {
     if (size>sizeof(c->queue)-WR_HEADER || c->used>sizeof(c->queue)-WR_HEADER-size) { c->failed=true;return; }
@@ -28,7 +40,9 @@ static void input(void *data,unsigned kind,unsigned first,unsigned second) {
 }
 static void usage(void) {
     puts("usage: ssh-wayremote [--relay PATH] [connect|start|attach|status|exec|stop] TARGET [-- PROGRAM ARG...]\n"
-         "TARGET is local in this build. --relay injects an executable transport (argv, no shell).\n"
+         "TARGET is an OpenSSH destination; --ssh-config FILE selects SSH configuration.\n"
+         "--relay PATH with TARGET local injects an executable transport for local use.\n"
+         "--payload-info prints the embedded host inventory; --extract-host NEW_PATH [OS CPU] verifies and extracts it.\n"
          "Default connect starts or attaches; start is detached; attach never creates.\n"
          "Default application: foot. exec opens an additional application. status and start are headless.\n"
          "Close / Ctrl+Shift+D: detach. Ctrl+Shift+Q / terminal SIGINT: stop desktop.\n"
@@ -38,10 +52,11 @@ static pid_t launch(const char *relay,char **args,int pipes[2]) {
     int up[2],down[2];
     if (pipe2(up,O_CLOEXEC)) return -1;
     if (pipe2(down,O_CLOEXEC)) { close(up[0]);close(up[1]);return -1; }
-    pid_t pid=fork();
+    pid_t parent=getpid(),pid=fork();
     if (!pid) {
+        if(prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid()!=parent) _exit(1);
         /* Terminal signals belong to the client until its explicit quit is sent. */
-        setpgid(0,0); signal(SIGINT,SIG_IGN);
+        shield_transport();
         setenv("SSH_WAYREMOTE_CONFIRM_EXIT","1",1);
         if (dup2(up[0],0)<0 || dup2(down[1],1)<0) _exit(1);
         close(up[0]);close(up[1]);close(down[0]);close(down[1]);
@@ -58,7 +73,7 @@ static int viewer(pid_t pid,int fd[2]) {
     struct input_state keys={0};
     int result=WR_ERROR,status=0,action=0; bool reaped=false,eof=false,ready=false,quit_written=false,redraw=true;
     unsigned shown=0;Uint64 ping=0,paint=0,eof_deadline=0;
-    char greeting[200];size_t used=0; Uint64 deadline=SDL_GetTicks()+5000, end=0;
+    char greeting[200];size_t used=0; Uint64 deadline=SDL_GetTicks()+(remote_viewer?45000:5000), end=0;
     d=decoder_create(1280,720,160,45,reply,&c); if (!d) goto cleanup;
     for (;;) {
         SDL_Event event; unsigned budget=0;
@@ -133,27 +148,43 @@ cleanup:
     return result;
 }
 int main(int argc,char **argv) {
-    const char *relay="ssh-wayremote-host",*verb="connect";int i=1;
+    if(argc>1 && !strcmp(argv[1],"--ssh-relay")) return ssh_relay(argc-2,argv+2);
+    if (argc>1 && (!strcmp(argv[1],"--payload-info") || !strcmp(argv[1],"--extract-host"))) return payload_cli(argc,argv);
+    const char *relay="ssh-wayremote-host",*verb="connect",*config="";int i=1;bool injected=false;
     if (argc==2 && !strcmp(argv[1],"--help")) { usage();return 0; }
-    if (argc==2 && !strcmp(argv[1],"--version")) { puts("ssh-wayremote 0.1.0 SIXEL+ v1 local");return 0; }
-    if (i<argc && !strcmp(argv[i],"--relay")) { if (i+1>=argc) return WR_USAGE;relay=argv[i+1];i+=2; }
+    if (argc==2 && !strcmp(argv[1],"--version")) { puts("ssh-wayremote 0.1.0 SIXEL+ v1 host=linux/x86_64 protocol=1");return 0; }
+    if (i<argc && !strcmp(argv[i],"--relay")) { if (i+1>=argc) return WR_USAGE;relay=argv[i+1];injected=true;i+=2; }
+    if (i<argc && !strcmp(argv[i],"--ssh-config")) { if (i+1>=argc) return WR_USAGE;config=argv[i+1];i+=2; }
     if (i<argc && (!strcmp(argv[i],"connect") || !strcmp(argv[i],"start") || !strcmp(argv[i],"attach") || !strcmp(argv[i],"status") || !strcmp(argv[i],"exec") || !strcmp(argv[i],"stop"))) verb=argv[i++];
-    if (i>=argc || strcmp(argv[i++],"local")) { usage();return WR_USAGE; }
+    if (i>=argc) { usage();return WR_USAGE; }
+    const char *target=argv[i++];
+    if(injected && strcmp(target,"local")) {usage();return WR_USAGE;}
+    if(!injected && (!*target || target[0]=='-')) return WR_USAGE;
     bool app=!strcmp(verb,"connect") || !strcmp(verb,"start") || !strcmp(verb,"exec");
     if ((i<argc && (!app || strcmp(argv[i],"--") || i+1==argc)) || (!strcmp(verb,"exec") && i==argc)) { usage();return WR_USAGE; }
-    char **args=calloc((size_t)argc+3,sizeof(char *));if (!args) return WR_ERROR;
-    args[0]=(char *)relay;args[1]=(char *)verb;int j=2;while (i<argc) args[j++]=argv[i++];
+    char **args=calloc((size_t)argc+8,sizeof(char *));if (!args) return WR_ERROR;
+    int j=0;
+    if(!injected) {
+        relay="/proc/self/exe";remote_viewer=true;
+        args[j++]=(char *)relay;args[j++]="--ssh-relay";args[j++]=(char *)config;args[j++]=(char *)target;
+    } else args[j++]=(char *)relay;
+    args[j++]=(char *)verb;while (i<argc) args[j++]=argv[i++];
     struct sigaction sa={.sa_handler=interrupt};sigemptyset(&sa.sa_mask);sigaction(SIGINT,&sa,NULL);
     signal(SIGPIPE,SIG_IGN);
     if (!strcmp(verb,"connect") || !strcmp(verb,"attach")) {
         int fd[2];pid_t pid=launch(relay,args,fd);free(args);if (pid<0) return WR_ERROR;return viewer(pid,fd);
     }
     /* No SDL initialization for management. Preserve stdout, stderr and status. */
-    pid_t pid=fork();
-    if (!pid) { setpgid(0,0);signal(SIGINT,SIG_IGN);execvp(relay,args);perror("relay exec");_exit(WR_ERROR); }
+    pid_t parent=getpid(),pid=fork();
+    if (!pid) { if(prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid()!=parent) _exit(1);shield_transport();execvp(relay,args);perror("relay exec");_exit(WR_ERROR); }
     free(args);if (pid<0) return WR_ERROR;
-    int status;while (waitpid(pid,&status,0)<0) if (errno!=EINTR) return WR_ERROR;
-    int code=WIFEXITED(status)?WEXITSTATUS(status):WR_ERROR;
+    int status;bool cancelled=false;
+    while (waitpid(pid,&status,0)<0) {
+        if(errno!=EINTR) return WR_ERROR;
+        if(interrupted && !cancelled) {kill(pid,SIGTERM);cancelled=true;}
+    }
+    int code=cancelled?WR_INTERRUPTED:WIFEXITED(status)?WEXITSTATUS(status):WR_ERROR;
+    if(cancelled) fprintf(stderr,"command interrupted; desktop state uncertain\n");
     if (!strcmp(verb,"stop")) fprintf(stderr,code?"stop uncertain: transport failure\n":"stop confirmed\n");
     return code;
 }

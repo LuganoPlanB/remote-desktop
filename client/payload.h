@@ -1,0 +1,6 @@
+#ifndef WR_PAYLOAD_H
+#define WR_PAYLOAD_H
+#include <stddef.h>
+int payload_unpack(unsigned char **data, size_t *size, const char **digest);
+int payload_cli(int argc, char **argv);
+#endif
