@@ -30,6 +30,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/interfaces/wlr_buffer.h>
@@ -50,7 +51,12 @@ struct desktop {
     struct wlr_keyboard keyboard;
     struct app_manager apps;
     struct capture capture;
-    struct wlr_output_cursor *cursor;
+    struct wlr_cursor *cursor;
+    bool cursor_visible, held_keys[768], held_buttons[8];
+    unsigned held_count;
+    struct wlr_surface *pointer_grab_surface;
+    struct wl_listener pointer_grab_destroy, pointer_grab_unmap;
+    double pointer_origin_x, pointer_origin_y;
     struct wl_event_source *capture_retry;
     unsigned capture_attempts, test_read_failures;
     struct wl_list windows;
@@ -90,7 +96,10 @@ static bool cursor_read(struct wlr_buffer *buffer, uint32_t flags, void **pixels
 }
 static void cursor_end(struct wlr_buffer *buffer) { (void)buffer; }
 static bool show_cursor(struct desktop *desktop, int x, int y) {
-    if (!desktop->cursor) {
+    if (x<0 || y<0 || x>=WIDTH || y>=HEIGHT) {
+        wlr_cursor_unset_image(desktop->cursor);desktop->cursor_visible=false;return true;
+    }
+    if (!desktop->cursor_visible) {
         static const struct wlr_buffer_impl impl = {.destroy = cursor_destroy,
             .begin_data_ptr_access = cursor_read, .end_data_ptr_access = cursor_end};
         struct cursor_image *image = calloc(1, sizeof(*image));
@@ -99,12 +108,11 @@ static bool show_cursor(struct desktop *desktop, int x, int y) {
         for (int row = 0; row < 12; row++) for (int col = 0; col < 8; col++)
             image->pixels[row][col] = fallback_cursor[row][col] == '#' ? 0xff000000 :
                 fallback_cursor[row][col] == 'w' ? 0xffffffff : 0;
-        desktop->cursor = wlr_output_cursor_create(desktop->output);
-        bool ok = desktop->cursor && wlr_output_cursor_set_buffer(desktop->cursor, &image->base, 0, 0);
+        wlr_cursor_set_buffer(desktop->cursor, &image->base, 0, 0, 1);
         wlr_buffer_drop(&image->base);
-        if (!ok) return false;
+        desktop->cursor_visible=true;
     }
-    return wlr_output_cursor_move(desktop->cursor, x, y);
+    return wlr_cursor_warp(desktop->cursor, NULL, x, y);
 }
 struct window {
     struct wl_list link;
@@ -130,6 +138,9 @@ static void focus_window(struct desktop *desktop, struct window *window) {
     printf("FOCUS title=%s\n", window->xdg->title ? window->xdg->title : "");
 }
 void desktop_key(struct desktop *desktop, uint32_t key, bool pressed) {
+    if (key>=768 || desktop->held_keys[key]==pressed || (pressed && desktop->held_count>=32)) return;
+    desktop->held_keys[key]=pressed;
+    if (pressed) desktop->held_count++; else desktop->held_count--;
     uint32_t time = milliseconds();
     bool shortcut = key == 59 && ((pressed &&
         (wlr_keyboard_get_modifiers(&desktop->keyboard) & WLR_MODIFIER_ALT)) || desktop->f1_consumed);
@@ -143,9 +154,11 @@ void desktop_key(struct desktop *desktop, uint32_t key, bool pressed) {
     }
     struct wlr_keyboard_key_event event = {.time_msec = time, .keycode = key,
         .update_state = true, .state = pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED};
+    struct wlr_keyboard_modifiers before=desktop->keyboard.modifiers;
     wlr_keyboard_notify_key(&desktop->keyboard, &event);
     wlr_seat_keyboard_notify_key(desktop->seat, time, key, event.state);
-    wlr_seat_keyboard_notify_modifiers(desktop->seat, &desktop->keyboard.modifiers);
+    if (memcmp(&before,&desktop->keyboard.modifiers,sizeof(before)))
+        wlr_seat_keyboard_notify_modifiers(desktop->seat, &desktop->keyboard.modifiers);
 }
 static struct window *window_at(struct desktop *desktop, struct wlr_surface **surface,
         double *sx, double *sy) {
@@ -160,7 +173,8 @@ static struct window *window_at(struct desktop *desktop, struct wlr_surface **su
     return tree ? tree->node.data : NULL;
 }
 void desktop_pointer_motion(struct desktop *desktop, double x, double y) {
-    desktop->pointer_x = x; desktop->pointer_y = y;
+    if (!show_cursor(desktop,(int)x,(int)y)) return;
+    desktop->pointer_x=x;desktop->pointer_y=y;
     if (desktop->grabbed) {
         struct window *window = desktop->grabbed;
         if (desktop->moving) {
@@ -180,22 +194,71 @@ void desktop_pointer_motion(struct desktop *desktop, double x, double y) {
         return;
     }
     struct wlr_surface *surface = NULL; double sx, sy;
-    if (window_at(desktop, &surface, &sx, &sy)) {
+    if (desktop->pointer_grab_surface) {
+        wlr_seat_pointer_notify_motion(desktop->seat,milliseconds(),x-desktop->pointer_origin_x,y-desktop->pointer_origin_y);
+    } else if (window_at(desktop, &surface, &sx, &sy)) {
         wlr_seat_pointer_notify_enter(desktop->seat, surface, sx, sy);
         wlr_seat_pointer_notify_motion(desktop->seat, milliseconds(), sx, sy);
     } else wlr_seat_pointer_clear_focus(desktop->seat);
     wlr_seat_pointer_notify_frame(desktop->seat);
 }
+static void cancel_pointer_grab(struct desktop *desktop) {
+    if (desktop->pointer_grab_surface) {
+        wl_list_remove(&desktop->pointer_grab_destroy.link);
+        wl_list_remove(&desktop->pointer_grab_unmap.link);
+        desktop->pointer_grab_surface=NULL;
+    }
+}
+static void pointer_grab_destroy(struct wl_listener *listener,void *data) {
+    (void)data;
+    struct desktop *desktop=wl_container_of(listener,desktop,pointer_grab_destroy);
+    cancel_pointer_grab(desktop);desktop->grabbed=NULL;desktop->moving=false;
+    memset(desktop->held_buttons,0,sizeof(desktop->held_buttons));
+    wlr_seat_pointer_clear_focus(desktop->seat);
+}
+static void pointer_grab_unmap(struct wl_listener *listener,void *data) {
+    (void)data;
+    struct desktop *desktop=wl_container_of(listener,desktop,pointer_grab_unmap);
+    cancel_pointer_grab(desktop);desktop->grabbed=NULL;desktop->moving=false;
+    memset(desktop->held_buttons,0,sizeof(desktop->held_buttons));
+    wlr_seat_pointer_end_grab(desktop->seat);
+    wlr_seat_pointer_clear_focus(desktop->seat);
+}
 void desktop_pointer_button(struct desktop *desktop, uint32_t button, bool pressed) {
-    if (pressed) {
+    if (button<272 || button>=280 || desktop->held_buttons[button-272]==pressed) return;
+    desktop->held_buttons[button-272]=pressed;
+    if (pressed && !desktop->pointer_grab_surface) {
         struct wlr_surface *surface = NULL; double sx, sy;
         struct window *window = window_at(desktop, &surface, &sx, &sy);
-        if (window) focus_window(desktop, window);
+        if (window) {
+            focus_window(desktop, window);
+            desktop->pointer_grab_surface=surface;
+            desktop->pointer_origin_x=desktop->pointer_x-sx;desktop->pointer_origin_y=desktop->pointer_y-sy;
+            desktop->pointer_grab_destroy.notify=pointer_grab_destroy;
+            desktop->pointer_grab_unmap.notify=pointer_grab_unmap;
+            wl_signal_add(&surface->events.destroy,&desktop->pointer_grab_destroy);
+            wl_signal_add(&surface->events.unmap,&desktop->pointer_grab_unmap);
+        }
     }
     wlr_seat_pointer_notify_button(desktop->seat, milliseconds(), button,
         pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
     wlr_seat_pointer_notify_frame(desktop->seat);
-    if (!pressed) { desktop->grabbed = NULL; desktop_pointer_motion(desktop, desktop->pointer_x, desktop->pointer_y); }
+    bool held=false;for (unsigned b=0;b<8;b++)held|=desktop->held_buttons[b];
+    if (!held) { cancel_pointer_grab(desktop);desktop->grabbed = NULL; desktop_pointer_motion(desktop, desktop->pointer_x, desktop->pointer_y); }
+}
+void desktop_pointer_axis(struct desktop *desktop, unsigned axis, int value120) {
+    wlr_seat_pointer_notify_axis(desktop->seat,milliseconds(),axis,value120*15.0/120.0,
+        value120,WL_POINTER_AXIS_SOURCE_WHEEL,WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+    wlr_seat_pointer_notify_frame(desktop->seat);
+}
+void desktop_input_reset(struct desktop *desktop) {
+    desktop->grabbed=NULL;desktop->moving=false;
+    for (unsigned key=0;key<768;key++) if (desktop->held_keys[key]) desktop_key(desktop,key,false);
+    for (unsigned button=0;button<8;button++) if (desktop->held_buttons[button]) desktop_pointer_button(desktop,272+button,false);
+    wlr_seat_pointer_end_grab(desktop->seat);
+    cancel_pointer_grab(desktop);
+    wlr_seat_pointer_clear_focus(desktop->seat);
+    desktop->f1_consumed=false;
 }
 void desktop_close_focused(struct desktop *desktop) {
     if (desktop->focused) wlr_xdg_toplevel_send_close(desktop->focused->xdg);
@@ -401,7 +464,8 @@ static void output_frame(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     struct desktop *desktop = wl_container_of(listener, desktop, output_destroy);
-    if (desktop->cursor) { wlr_output_cursor_destroy(desktop->cursor); desktop->cursor = NULL; }
+    if (desktop->cursor) wlr_cursor_unset_image(desktop->cursor);
+    desktop->cursor_visible=false;
     if (desktop->locked) {
         wlr_output_lock_software_cursors(desktop->output, false);
         wlr_output_lock_attach_render(desktop->output, false);
@@ -594,6 +658,9 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     if (!desktop.allocator || !desktop.scene || !desktop.layout) goto cleanup;
     desktop.scene_layout = wlr_scene_attach_output_layout(desktop.scene, desktop.layout);
     desktop.seat = wlr_seat_create(desktop.display, "seat0");
+    desktop.cursor=wlr_cursor_create();
+    if (!desktop.cursor) goto cleanup;
+    wlr_cursor_attach_output_layout(desktop.cursor,desktop.layout);
     if (!desktop.scene_layout || !desktop.seat ||
             !wlr_compositor_create(desktop.display, 6, desktop.renderer) ||
             !wlr_subcompositor_create(desktop.display) ||
@@ -654,6 +721,7 @@ cleanup:
     }
     if (desktop.backend) wlr_backend_destroy(desktop.backend);
     if (desktop.scene) wlr_scene_node_destroy(&desktop.scene->tree.node);
+    if (desktop.cursor) wlr_cursor_destroy(desktop.cursor);
     if (desktop.layout) wlr_output_layout_destroy(desktop.layout);
     if (desktop.allocator) wlr_allocator_destroy(desktop.allocator);
     if (desktop.renderer) wlr_renderer_destroy(desktop.renderer);

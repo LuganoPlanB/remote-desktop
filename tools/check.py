@@ -87,7 +87,11 @@ def all_checks():
         result = capture()
     if not result:
         result = wire()
-    return result if result else pacing()
+    if not result:
+        result = pacing()
+    if not result:
+        result=viewer()
+    return result if result else input_checks()
 
 
 def scene(build=None):
@@ -114,10 +118,10 @@ def windows(build=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'all'])
+    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input', 'all'])
     parser.add_argument('--build-dir', type=Path, help='existing dependency build for static/scene/windows/owner/relay/signals/capture/wire/pacing checks')
     args = parser.parse_args()
-    if args.build_dir and args.group not in ('static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing'):
+    if args.build_dir and args.group not in ('static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input'):
         parser.error('--build-dir applies only to static, scene, windows, owner, relay, signals, capture, wire or pacing')
     return {'deps': deps, 'static': lambda: static(args.build_dir.resolve() if args.build_dir else None),
             'scene': lambda: scene(args.build_dir.resolve() if args.build_dir else None),
@@ -128,6 +132,8 @@ def main():
             'capture': lambda: capture(args.build_dir.resolve() if args.build_dir else None),
             'wire': lambda: wire(args.build_dir.resolve() if args.build_dir else None),
             'pacing': lambda: pacing(args.build_dir.resolve() if args.build_dir else None),
+            'viewer': lambda: viewer(args.build_dir.resolve() if args.build_dir else None),
+            'input': lambda: input_checks(args.build_dir.resolve() if args.build_dir else None),
             'all': all_checks}[args.group]()
 
 
@@ -161,6 +167,21 @@ def wire(build=None):
 
 def pacing(build=None):
     return owner(build, 'pacing')
+
+
+def viewer(build=None,group='viewer'):
+    (ROOT / 'build').mkdir(exist_ok=True)
+    with (ROOT / 'build/client-build.log').open('wb') as output:
+        result = bounded([sys.executable, ROOT / 'tools/build-client', '--offline'],
+                         os.environ.copy(), 600, output)
+    if result:
+        print('FAIL client build; full log: build/client-build.log', file=sys.stderr)
+        return result
+    return owner(build, group)
+
+
+def input_checks(build=None):
+    return viewer(build,'input')
 
 
 def capture(build=None):

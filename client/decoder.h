@@ -8,6 +8,8 @@ typedef void (*decoder_reply)(void *, const void *, size_t);
 struct decoder *decoder_create(int width,int height,int columns,int rows,decoder_reply,void *);
 bool decoder_feed(struct decoder *,const void *,size_t);
 const uint8_t *decoder_pixels(const struct decoder *);
+/* Last marker-committed canvas, immune to subsequent partial DCS updates. */
+const uint8_t *decoder_frame_pixels(const struct decoder *);
 unsigned decoder_frame(const struct decoder *);
 void decoder_destroy(struct decoder *);
 #endif

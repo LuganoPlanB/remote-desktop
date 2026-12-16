@@ -112,3 +112,20 @@ fixture expectations, and retains streams, replies, actual images and oracles.
 It also checks the worked 3×4 payload, bytewise fragmented ST, cancellation,
 invalid data and negotiation, duplicate frames, idle attach and confirmed quit.
 Detailed slow-link, queue and worker stress checks belong to `tools/check pacing`.
+
+Input remains outside the SIXEL+ byte stream. Each `WR_INPUT` body has exactly
+three big-endian u32 words `(kind, first, second)`:
+
+| Kind | First | Second |
+|---|---|---|
+| 1 key | Linux evdev code, 0–767 | 1 press / 0 release |
+| 2 motion | Desktop x, 0–1279 | Desktop y, 0–719 |
+| 3 button | Linux BTN_LEFT through BTN_TASK, 272–279 | 1 press / 0 release |
+| 4 wheel | 0 vertical / 1 horizontal | Signed two's-complement 1/120 detents, ±12000 maximum |
+| 5 reset | 0 | 0 |
+
+The lease and generation in the envelope authorize input. Duplicate edges do
+not produce repeated application events. At most 32 distinct keys may be held;
+overflow and malformed fields reject the lease. Reset releases held state and
+cancels drags; lease loss performs the same cleanup. Wheel delivery includes
+Wayland axis-source/frame events and the software cursor is composed into RGB.

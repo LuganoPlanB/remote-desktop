@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 struct decoder {
-    st_vt *vt; decoder_reply reply; void *user;
+    st_vt *vt; decoder_reply reply; void *user; uint8_t *committed;
     unsigned char *packet; size_t used,capacity,limit;
     int width,height,columns,rows;
     unsigned stage,frame;
@@ -27,8 +27,8 @@ struct decoder *decoder_create(int width,int height,int columns,int rows,decoder
     d->limit=(raw+raw/4+128)*4/3+256;
     st_sixel_config config={.rows=rows,.columns=columns,.cell_width=width/columns,.cell_height=height/rows,
         .registers=256,.max_width=width,.max_height=height};
-    d->vt=st_vt_create(&config,output,d);
-    if (!d->vt) { free(d); return NULL; }
+    d->vt=st_vt_create(&config,output,d);d->committed=calloc(raw,1);
+    if (!d->vt || !d->committed) { decoder_destroy(d); return NULL; }
     st_vt_enable_rgb24(d->vt,96); st_vt_enable_xsixel_frame_acks(d->vt); st_vt_enable_sixel_plus(d->vt);
     return d;
 }
@@ -55,7 +55,13 @@ static bool packet(struct decoder *d) {
         if (!id || id>WIRE_FRAME_MAX || id!=(d->frame==WIRE_FRAME_MAX?1:d->frame+1)) return false;
         d->frame=id; d->decoded=false;
     }
-    return st_vt_feed(d->vt,p,n)>=0;
+    if (st_vt_feed(d->vt,p,n)<0) return false;
+    if (!d->dcs && d->stage==4 && n>=5 && p[n-1]=='n') {
+        const uint8_t *pixels=st_vt_rgb24_pixels(d->vt);
+        if (!pixels) return false;
+        memcpy(d->committed,pixels,(size_t)d->width*d->height*3);
+    }
+    return true;
 }
 bool decoder_feed(struct decoder *d,const void *bytes,size_t size) {
     if (!d || d->failed) return false;
@@ -96,5 +102,6 @@ fail:
     d->failed=true; return false;
 }
 const uint8_t *decoder_pixels(const struct decoder *d) { return d?st_vt_rgb24_pixels(d->vt):NULL; }
+const uint8_t *decoder_frame_pixels(const struct decoder *d) { return d?d->committed:NULL; }
 unsigned decoder_frame(const struct decoder *d) { return d?d->frame:0; }
-void decoder_destroy(struct decoder *d) { if (d) { st_vt_destroy(d->vt);free(d->packet);free(d); } }
+void decoder_destroy(struct decoder *d) { if (d) { st_vt_destroy(d->vt);free(d->committed);free(d->packet);free(d); } }

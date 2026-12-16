@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Build the native SDL viewer with pinned, isolated SDL3 (no system install)."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import importlib.util
+import urllib.request
+ROOT=Path(__file__).resolve().parents[1]
+spec=importlib.util.spec_from_file_location('builder', ROOT/'tools/native-build.py')
+builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--offline',action='store_true')
+args=parser.parse_args()
+build=ROOT/'build/client';build.mkdir(parents=True,exist_ok=True)
+pin={'version':'3.4.18','file':'SDL3-3.4.18.tar.gz',
+     'url':'https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz',
+     'sha256':'9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3'}
+archive=ROOT/'source-cache'/pin['file']
+if not archive.exists():
+    if args.offline: raise RuntimeError(f'offline SDL source missing: {archive}')
+    archive.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=archive.parent,delete=False) as output:
+        temporary=Path(output.name)
+        try:
+            with urllib.request.urlopen(pin['url'],timeout=60) as response:
+                shutil.copyfileobj(response,output)
+            output.close()
+            if hashlib.sha256(temporary.read_bytes()).hexdigest()!=pin['sha256']: raise RuntimeError('SDL digest mismatch')
+            temporary.replace(archive)
+        finally:
+            temporary.unlink(missing_ok=True)
+if hashlib.sha256(archive.read_bytes()).hexdigest()!=pin['sha256']: raise RuntimeError('SDL digest mismatch')
+source=build/'SDL3';builder.extract_source(archive,source,pin['sha256'])
+env=os.environ.copy()
+def run(command): subprocess.run(list(map(str,command)),cwd=ROOT,env=env,check=True)
+run(['cmake','-S',source,'-B',build/'sdl','-DCMAKE_BUILD_TYPE=Release',
+     '-DSDL_SHARED=OFF','-DSDL_STATIC=ON','-DSDL_TESTS=OFF','-DSDL_EXAMPLES=OFF',
+     '-DSDL_AUDIO=OFF','-DSDL_WAYLAND=OFF','-DSDL_X11=ON','-DSDL_X11_XTEST=OFF',
+     '-DCMAKE_C_COMPILER_LAUNCHER='+('ccache' if shutil.which('ccache') else '')])
+run(['cmake','--build',build/'sdl','--parallel','4'])
+run(['cmake','-S',ROOT/'client','-B',build/'viewer','-DCMAKE_BUILD_TYPE=Debug',
+     '-DSDL3_DIR='+str(build/'sdl'),
+     '-DCMAKE_C_COMPILER_LAUNCHER='+('ccache' if shutil.which('ccache') else '')])
+run(['cmake','--build',build/'viewer','--parallel','4'])
+print('client:',build/'viewer/ssh-wayremote')

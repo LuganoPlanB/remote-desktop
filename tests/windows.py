@@ -12,7 +12,7 @@ CLIENT = BUILD / 'host/windows-client'
 HEADER = b'P6\n1280 720\n255\n'
 
 
-def oracle(windows):
+def oracle(windows, cursor=None, font=1):
     rgb = bytearray(bytes.fromhex('204080') * (1280 * 720))
     for color, x, y, width, height, popup in windows:
         value = bytes.fromhex('cc2200' if color == 1 else '22cc44')
@@ -21,12 +21,24 @@ def oracle(windows):
         glyph = ('010', '101', '111', '101', '101') if color == 1 else ('110', '101', '110', '101', '110')
         for gy, line in enumerate(glyph):
             for gx, bit in enumerate(line):
-                if bit == '1' and gx + 4 < width and gy + 4 < height:
-                    offset = ((y + gy + 4) * 1280 + x + gx + 4) * 3
-                    rgb[offset:offset + 3] = b'\xff\xff\xff'
+                if bit == '1':
+                    for dy in range(font):
+                        for dx in range(font):
+                            px,py=gx*font+dx+4,gy*font+dy+4
+                            if px<width and py<height:
+                                offset = ((y + py) * 1280 + x + px) * 3
+                                rgb[offset:offset + 3] = b'\xff\xff\xff'
         if popup:
             for row in range(y + 20, y + 44):
                 rgb[(row * 1280 + x + 20) * 3:(row * 1280 + x + 60) * 3] = bytes.fromhex('eecc00') * 40
+    if cursor:
+        for row,line in enumerate(('#.......','##......','#w#.....','#ww#....',
+                '#www#...','#wwww#..','#wwwww#.','#ww#####',
+                '#w#w#...','##.w#...','#..#w#..','...##...')):
+            for col,value in enumerate(line):
+                x,y=cursor[0]+col,cursor[1]+row
+                if value!='.' and 0<=x<1280 and 0<=y<720:
+                    pos=(y*1280+x)*3;rgb[pos:pos+3]=b'\0'*3 if value=='#' else b'\xff'*3
     return HEADER + rgb
 
 
@@ -46,6 +58,7 @@ class Windows(unittest.TestCase):
         self.snapshots = self.root / 'pixels'
         self.snapshots.mkdir()
         self.sequence = 0
+        self.pointer_cursor=None
         # Deliberately hostile display overrides; apps must receive private values.
         self.env['WAYLAND_DISPLAY'] = 'hostile-parent'
         self.env['WAYLAND_SOCKET'] = '999'
@@ -72,6 +85,8 @@ class Windows(unittest.TestCase):
         return process
 
     def command(self, *fields):
+        if fields[0] in ('motion','cursor'):
+            x,y=map(int,fields[1:]);self.pointer_cursor=(x,y) if 0<=x<1280 and 0<=y<720 else None
         record = ('\t'.join(map(str, fields)) + '\n').encode()
         fd = os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK)
         try:
@@ -98,7 +113,7 @@ class Windows(unittest.TestCase):
         self.assertIn(f'runtime={self.root} display=wayremote-0 parent_display=unset wayland_socket=unset', self.app_log(name))
 
     def image(self, name, windows):
-        expected = oracle(windows)
+        expected = oracle(windows,self.pointer_cursor)
         def matches():
             files = sorted(self.snapshots.glob('*.ppm'))
             return bool(files) and files[-1].read_bytes() == expected

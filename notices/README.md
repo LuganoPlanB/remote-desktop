@@ -56,3 +56,11 @@ files retain their original Dyne.org copyright and SPDX notices and are shipped
 under `client/vendor/ssh-desktop/` with their exact hashes and source paths.
 No SDL, SSH launcher or X11 server source is imported. The host wire code is an
 independent implementation of the cited XLibre SIXEL+ v1 specification.
+
+The SDL viewer links SDL3 3.4.18 under the zlib license (SDL3-LICENSE).
+Its complete source is available at
+https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz,
+SHA256 `9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3`.
+New client code is GPL-3.0-or-later; its viewport implementation is informed by
+the attributed ssh-desktop frontend. The client links native system zlib and
+SDL's X11 dependencies; the static host dependency contract is unchanged.

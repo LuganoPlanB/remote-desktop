@@ -3,6 +3,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+/* Opt-in process exit for an injected viewer transport. This is not a wire
+ * status. Ordinary success/EOF cannot establish that QUIT completed. */
+enum { WR_STOP_CONFIRMED_EXIT = 9 };
 enum { WR_HEADER = 48, WR_MAX_BODY = 65536, WR_MAX_ARGC = 64,
     WR_REPLY = 0x8000, WR_HELLO = 1, WR_NEGOTIATE = 2, WR_PING = 3,
     WR_EXEC = 4, WR_STOP = 5, WR_DETACH = 6, WR_INPUT = 7, WR_QUIT = 8,

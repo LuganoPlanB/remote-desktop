@@ -20,6 +20,8 @@ int desktop_spawn(struct desktop *desktop, char *const argv[], pid_t *pid);
 void desktop_key(struct desktop *desktop, uint32_t key, bool pressed);
 void desktop_pointer_motion(struct desktop *desktop, double x, double y);
 void desktop_pointer_button(struct desktop *desktop, uint32_t button, bool pressed);
+void desktop_pointer_axis(struct desktop *, unsigned axis, int value120);
+void desktop_input_reset(struct desktop *);
 void desktop_close_focused(struct desktop *desktop);
 void desktop_shutdown(struct desktop *desktop, int reason);
 int desktop_main(int argc, char **argv);

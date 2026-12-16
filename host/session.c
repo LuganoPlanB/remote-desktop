@@ -4,6 +4,7 @@
 #include "capture.h"
 #include "../common/protocol.h"
 #include "../common/wire.h"
+#include "../common/input.h"
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -107,8 +108,7 @@ static unsigned state(struct session *session) {
 static void release_viewer(struct connection *peer) {
     struct session *session = peer->session;
     if (session->viewer != peer) return;
-    for (unsigned key = 0; key < 768; key++) if (peer->keys[key]) desktop_key(session->desktop, key, false);
-    for (unsigned button = 0; button < 8; button++) if (peer->buttons[button]) desktop_pointer_button(session->desktop, 272 + button, false);
+    desktop_input_reset(session->desktop);
     session->viewer = NULL;
 }
 static void drop(struct connection *peer) {
@@ -308,11 +308,17 @@ static bool record(struct connection *peer) {
     } else if (type == WR_INPUT) {
         if (size != 12) return reject(peer, type, WR_PROTOCOL);
         unsigned kind = wr_get(body), first = wr_get(body + 4), second = wr_get(body + 8);
-        if (kind == 1 && first < 768 && second < 2) {
-            peer->keys[first] = second; desktop_key(session->desktop, first, second);
-        } else if (kind == 2 && first < 1280 && second < 720) desktop_pointer_motion(session->desktop, first, second);
-        else if (kind == 3 && first >= 272 && first < 280 && second < 2) {
-            peer->buttons[first - 272] = second; desktop_pointer_button(session->desktop, first, second);
+        if (kind == WR_KEY && first < 768 && second < 2) {
+            unsigned held=0;for (unsigned k=0;k<768;k++) held+=peer->keys[k];
+            if (second && !peer->keys[first] && held>=WR_KEYS_MAX) return reject(peer,type,WR_PROTOCOL);
+            if (peer->keys[first]!=!!second) { peer->keys[first] = second; desktop_key(session->desktop, first, second); }
+        } else if (kind == WR_MOTION && first < 1280 && second < 720) desktop_pointer_motion(session->desktop, first, second);
+        else if (kind == WR_BUTTON && first >= 272 && first < 280 && second < 2) {
+            if (peer->buttons[first-272]!=!!second) { peer->buttons[first - 272] = second; desktop_pointer_button(session->desktop, first, second); }
+        } else if (kind==WR_WHEEL && first<2 && (int32_t)second>=-12000 && (int32_t)second<=12000) {
+            desktop_pointer_axis(session->desktop,first,(int32_t)second);
+        } else if (kind==WR_RESET && !first && !second) {
+            desktop_input_reset(session->desktop);memset(peer->keys,0,sizeof(peer->keys));memset(peer->buttons,0,sizeof(peer->buttons));
         } else return reject(peer, type, WR_PROTOCOL);
     } else if (type != WR_PING || size) return reject(peer, type, WR_PROTOCOL);
     peer->expires = now_ms() + HEARTBEAT_MS;

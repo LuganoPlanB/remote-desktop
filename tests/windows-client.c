@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
 #include "xdg-shell-client-protocol.h"
 struct client {
     struct wl_display *display; struct wl_compositor *compositor; struct wl_shm *shm;
@@ -26,6 +27,9 @@ struct client {
     int font;
     bool done, popup_requested, configured;
     unsigned buttons, counter;
+    bool input_mode;
+    struct xkb_keymap *keymap;
+    struct xkb_state *state;
 };
 static void paint(struct client *client, struct wl_surface *surface, int width, int height, bool popup) {
     char name[] = "/tmp/window-buffer-XXXXXX";
@@ -62,7 +66,17 @@ static void paint_child(struct client *client, unsigned child, uint32_t color) {
 static void ping(void *data, struct xdg_wm_base *shell, uint32_t serial) { (void)data; xdg_wm_base_pong(shell, serial); }
 static const struct xdg_wm_base_listener shell_listener = {.ping = ping};
 static void keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int fd, uint32_t size) {
-    (void)data; (void)keyboard; (void)format; (void)size; close(fd);
+    (void)keyboard;struct client *client=data;
+    if(format==WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
+        char *map=mmap(NULL,size,PROT_READ,MAP_PRIVATE,fd,0);
+        struct xkb_context *context=xkb_context_new(XKB_CONTEXT_NO_DEFAULT_INCLUDES);
+        if(map==MAP_FAILED || !context)exit(3);
+        xkb_state_unref(client->state);xkb_keymap_unref(client->keymap);
+        client->keymap=xkb_keymap_new_from_string(context,map,XKB_KEYMAP_FORMAT_TEXT_V1,0);
+        client->state=client->keymap?xkb_state_new(client->keymap):NULL;
+        munmap(map,size);xkb_context_unref(context);if(!client->state)exit(3);
+    }
+    close(fd);
 }
 static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
         struct wl_surface *surface, struct wl_array *keys) {
@@ -77,6 +91,12 @@ static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t se
 static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
     (void)keyboard; (void)serial; (void)time;
     fprintf(((struct client *)data)->log, "KEY %u %u\n", key, state);
+    struct client *client=data;
+    if(client->state) {
+        xkb_state_update_key(client->state,key+8,state?XKB_KEY_DOWN:XKB_KEY_UP);
+        char text[64];int n=state?xkb_state_key_get_utf8(client->state,key+8,text,sizeof(text)):0;
+        if(n>0) {fprintf(client->log,"TEXT ");for(int i=0;i<n;i++)fprintf(client->log,"%02x",(unsigned char)text[i]);fprintf(client->log,"\n");}
+    }
     if (state && key == 30) {
         struct client *client = data;
         fprintf(client->log, "COUNTER %u pid=%ld\n", ++client->counter, (long)getpid());
@@ -87,20 +107,27 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
     }
 }
 static void modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
-    (void)data; (void)keyboard; (void)serial; (void)depressed; (void)latched; (void)locked; (void)group;
+    (void)keyboard; (void)serial;struct client *client=data;
+    if(client->state)xkb_state_update_mask(client->state,depressed,latched,locked,0,0,group);
+    fprintf(client->log,"MODS %u %u %u %u\n",depressed,latched,locked,group);
 }
 static void repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay) { (void)data; (void)keyboard; (void)rate; (void)delay; }
 static const struct wl_keyboard_listener keyboard_listener = {keymap, keyboard_enter, keyboard_leave, keyboard_key, modifiers, repeat};
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
-    (void)pointer; (void)serial; (void)surface; (void)x; (void)y; fprintf(((struct client *)data)->log, "POINTER enter\n");
+    (void)pointer; (void)serial;struct client *client=data;
+    fprintf(client->log,"POINTER enter %s %.2f %.2f\n",surface==client->popup_surface?"popup":"top",wl_fixed_to_double(x),wl_fixed_to_double(y));
 }
 static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface) { (void)data; (void)pointer; (void)serial; (void)surface; }
-static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) { (void)data; (void)pointer; (void)time; (void)x; (void)y; }
+static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+    (void)pointer;(void)time;fprintf(((struct client *)data)->log,"MOTION %.2f %.2f\n",wl_fixed_to_double(x),wl_fixed_to_double(y));
+}
 static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
-    (void)pointer; (void)time; (void)button;
+    (void)pointer; (void)time;
     struct client *client = data;
+    fprintf(client->log,"BUTTON %u %u\n",button,state);
     if (state != WL_POINTER_BUTTON_STATE_PRESSED) return;
-    if (++client->buttons == 1) {
+    if (client->input_mode && button!=273 && button!=274)return;
+    if ((client->input_mode && button==274) || (!client->input_mode && ++client->buttons == 1)) {
         xdg_toplevel_move(client->top, client->seat, serial);
         fprintf(client->log, "REQUEST move serial=%u\n", serial);
     } else {
@@ -108,7 +135,9 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
         fprintf(client->log, "REQUEST resize serial=%u\n", serial);
     }
 }
-static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) { (void)data; (void)pointer; (void)time; (void)axis; (void)value; }
+static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {
+    (void)pointer;(void)time;fprintf(((struct client *)data)->log,"AXIS %u %.2f\n",axis,wl_fixed_to_double(value));
+}
 static const struct wl_pointer_listener pointer_listener = {.enter=pointer_enter,.leave=pointer_leave,.motion=pointer_motion,.button=pointer_button,.axis=pointer_axis};
 static void capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
     struct client *client = data;
@@ -164,6 +193,8 @@ int main(int argc, char **argv) {
     struct client client={.width=160,.height=100,.color=atoi(argv[2]),.popup_requested=!strcmp(argv[3],"popup"),.font=1};
     bool capture=argc>4 && (!strcmp(argv[4],"capture1") || !strcmp(argv[4],"capture2"));
     if (capture && !strcmp(argv[4],"capture2")) client.font=2;
+    client.input_mode=argc>4 && (!strcmp(argv[4],"input1") || !strcmp(argv[4],"input2"));
+    if(client.input_mode && !strcmp(argv[4],"input2"))client.font=2;
     unsigned inherited=0;
     for (int fd=3;fd<1024;fd++) if (fcntl(fd,F_GETFD)>=0) inherited++;
     struct stat expected,actual; bool null_stdio=stat("/dev/null",&expected)==0;
@@ -194,6 +225,6 @@ int main(int argc, char **argv) {
     if (client.keyboard) wl_keyboard_release(client.keyboard);
     if (client.pointer) wl_pointer_release(client.pointer);
     wl_seat_destroy(client.seat); xdg_wm_base_destroy(client.shell); wl_shm_destroy(client.shm); if (client.subcompositor) wl_subcompositor_destroy(client.subcompositor); wl_compositor_destroy(client.compositor); wl_registry_destroy(registry);
-    wl_display_flush(client.display); wl_display_disconnect(client.display); fprintf(client.log,"EXIT\n"); fclose(client.log);
+    wl_display_flush(client.display); wl_display_disconnect(client.display);xkb_state_unref(client.state);xkb_keymap_unref(client.keymap); fprintf(client.log,"EXIT\n"); fclose(client.log);
     return client.done ? 0 : 4;
 }

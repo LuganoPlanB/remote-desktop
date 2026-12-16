@@ -75,7 +75,7 @@ class Capture(unittest.TestCase):
         self.wait_for(lambda:'OFFSCREEN update' in self.app_log('fixture'))
         # The held grab returns that same surface, including its offscreen update.
         self.command('motion',150,130)
-        self.image('returned-update',oracle(font,updated=True))
+        self.image('returned-update',oracle(font,updated=True,cursor=(150,130)))
         self.command('motion',1370,790); self.command('button',272,0)
         self.image('clipped-window',oracle(font,x=1260,y=710,updated=True))
         self.command('close'); self.wait_for(lambda:self.read_log().count('REAP pid=')==1)

@@ -17,7 +17,7 @@ xdg_code = custom_target('xdg-shell-code', input: xdg_xml,
 executable('scene-client', 'tests/scene-client.c', xdg_header, xdg_code,
   dependencies: dependency('wayland-client', static: true), install: false)
 executable('windows-client', 'tests/windows-client.c', xdg_header, xdg_code,
-  dependencies: dependency('wayland-client', static: true), install: false)
+  dependencies: [dependency('wayland-client', static: true), dependency('xkbcommon', static: true)], install: false)
 executable('process-client', 'tests/process-client.c', install: false)
 executable('capture-unit', 'tests/capture-unit.c', 'host/capture.c',
   c_args: ['-DWLR_USE_UNSTABLE'],

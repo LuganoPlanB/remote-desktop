@@ -171,7 +171,11 @@ static int proxy(int fd, const unsigned char instance[16], const unsigned char l
                 if (!(type&WR_REPLY) || size!=12) return WR_PROTOCOL;
                 unsigned code=wr_get(owner+WR_HEADER);
                 if (code) return code<=WR_INTERRUPTED?(int)code:WR_PROTOCOL;
-                if (type==(WR_REPLY|WR_QUIT)) return owner_wait_stopped(instance);
+                if (type==(WR_REPLY|WR_QUIT)) {
+                    int stopped=owner_wait_stopped(instance);
+                    const char *confirm=getenv("SSH_WAYREMOTE_CONFIRM_EXIT");
+                    return !stopped && confirm && !strcmp(confirm,"1")?WR_STOP_CONFIRMED_EXIT:stopped;
+                }
                 if (type==(WR_REPLY|WR_DETACH) && detach_requested)
                     return wr_get(owner+WR_HEADER+4)==WR_DETACHED?WR_OK:WR_PROTOCOL;
                 owner_used=0;owner_need=WR_HEADER;
