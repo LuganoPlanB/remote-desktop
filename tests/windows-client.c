@@ -17,10 +17,13 @@ struct client {
     struct xdg_wm_base *shell; struct wl_seat *seat;
     struct wl_keyboard *keyboard; struct wl_pointer *pointer;
     struct wl_surface *surface, *popup_surface;
+    struct wl_subcompositor *subcompositor;
+    struct wl_surface *children[2]; struct wl_subsurface *subs[2];
     struct xdg_surface *xdg, *popup_xdg;
     struct xdg_toplevel *top; struct xdg_popup *popup;
     FILE *log;
     int width, height, color;
+    int font;
     bool done, popup_requested, configured;
     unsigned buttons, counter;
 };
@@ -34,14 +37,27 @@ static void paint(struct client *client, struct wl_surface *surface, int width, 
     uint32_t color = popup ? 0xffeecc00 : client->color == 1 ? 0xffcc2200 : 0xff22cc44;
     for (int p = 0; p < width * height; p++) pixels[p] = color;
     const char *glyph = client->color == 1 ? "010101111101101" : "110101110101110";
-    if (!popup) for (int y = 0; y < 5 && y + 4 < height; y++) for (int x = 0; x < 3 && x + 4 < width; x++)
-        if (glyph[y * 3 + x] == '1') pixels[(y + 4) * width + x + 4] = 0xffffffff;
+    if (!popup) for (int y = 0; y < 5*client->font && y + 4 < height; y++) for (int x = 0; x < 3*client->font && x + 4 < width; x++)
+        if (glyph[(y/client->font) * 3 + x/client->font] == '1') pixels[(y + 4) * width + x + 4] = 0xffffffff;
     struct wl_shm_pool *pool = wl_shm_create_pool(client->shm, fd, (int)size);
     struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, width * 4, WL_SHM_FORMAT_XRGB8888);
     wl_surface_attach(surface, buffer, 0, 0); wl_surface_damage_buffer(surface, 0, 0, width, height);
     wl_surface_commit(surface); wl_buffer_destroy(buffer); wl_shm_pool_destroy(pool);
     munmap(pixels, size); close(fd);
-    fprintf(client->log, "PAINT %s %dx%d font=1\n", popup ? "popup" : "top", width, height);
+    fprintf(client->log, "PAINT %s %dx%d font=%d\n", popup ? "popup" : "top", width, height,client->font);
+}
+static void paint_child(struct client *client, unsigned child, uint32_t color) {
+    char name[]="/tmp/child-XXXXXX"; int fd=mkstemp(name); unlink(name);
+    if (fd<0 || ftruncate(fd,40*40*4)) exit(3);
+    uint32_t *pixels=mmap(NULL,40*40*4,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+    if (pixels==MAP_FAILED) exit(3);
+    for (unsigned i=0;i<40*40;i++) pixels[i]=color;
+    struct wl_shm_pool *pool=wl_shm_create_pool(client->shm,fd,40*40*4);
+    struct wl_buffer *buffer=wl_shm_pool_create_buffer(pool,0,40,40,160,WL_SHM_FORMAT_XRGB8888);
+    wl_surface_attach(client->children[child],buffer,0,0);
+    wl_surface_damage_buffer(client->children[child],0,0,40,40);
+    wl_surface_commit(client->children[child]);
+    wl_buffer_destroy(buffer); wl_shm_pool_destroy(pool); munmap(pixels,40*40*4); close(fd);
 }
 static void ping(void *data, struct xdg_wm_base *shell, uint32_t serial) { (void)data; xdg_wm_base_pong(shell, serial); }
 static const struct xdg_wm_base_listener shell_listener = {.ping = ping};
@@ -64,6 +80,10 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
     if (state && key == 30) {
         struct client *client = data;
         fprintf(client->log, "COUNTER %u pid=%ld\n", ++client->counter, (long)getpid());
+    }
+    if (state && key==48 && ((struct client *)data)->children[1]) {
+        struct client *client=data; paint_child(client,1,0xffffff00);
+        wl_surface_commit(client->surface); fprintf(client->log,"OFFSCREEN update\n");
     }
 }
 static void modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
@@ -100,6 +120,7 @@ static const struct wl_seat_listener seat_listener = {.capabilities=capabilities
 static void global(void *data, struct wl_registry *registry, uint32_t id, const char *name, uint32_t version) {
     (void)version; struct client *client = data;
     if (!strcmp(name,"wl_compositor")) client->compositor=wl_registry_bind(registry,id,&wl_compositor_interface,4);
+    else if (!strcmp(name,"wl_subcompositor")) client->subcompositor=wl_registry_bind(registry,id,&wl_subcompositor_interface,1);
     else if (!strcmp(name,"wl_shm")) client->shm=wl_registry_bind(registry,id,&wl_shm_interface,1);
     else if (!strcmp(name,"xdg_wm_base")) { client->shell=wl_registry_bind(registry,id,&xdg_wm_base_interface,3); xdg_wm_base_add_listener(client->shell,&shell_listener,client); }
     else if (!strcmp(name,"wl_seat")) { client->seat=wl_registry_bind(registry,id,&wl_seat_interface,4); wl_seat_add_listener(client->seat,&seat_listener,client); }
@@ -140,7 +161,9 @@ static void close_window(void *data, struct xdg_toplevel *top) { (void)top; stru
 static const struct xdg_toplevel_listener top_listener={.configure=top_configure,.close=close_window};
 int main(int argc, char **argv) {
     if (argc<4) return 2;
-    struct client client={.width=160,.height=100,.color=atoi(argv[2]),.popup_requested=!strcmp(argv[3],"popup")};
+    struct client client={.width=160,.height=100,.color=atoi(argv[2]),.popup_requested=!strcmp(argv[3],"popup"),.font=1};
+    bool capture=argc>4 && (!strcmp(argv[4],"capture1") || !strcmp(argv[4],"capture2"));
+    if (capture && !strcmp(argv[4],"capture2")) client.font=2;
     unsigned inherited=0;
     for (int fd=3;fd<1024;fd++) if (fcntl(fd,F_GETFD)>=0) inherited++;
     struct stat expected,actual; bool null_stdio=stat("/dev/null",&expected)==0;
@@ -155,15 +178,22 @@ int main(int argc, char **argv) {
     struct wl_registry *registry=wl_display_get_registry(client.display); wl_registry_add_listener(registry,&registry_listener,&client);
     if (wl_display_roundtrip(client.display)<0 || !client.compositor || !client.shm || !client.shell || !client.seat) return 1;
     client.surface=wl_compositor_create_surface(client.compositor); client.xdg=xdg_wm_base_get_xdg_surface(client.shell,client.surface);
+    if (capture) for (unsigned i=0;i<2;i++) {
+        client.children[i]=wl_compositor_create_surface(client.compositor);
+        client.subs[i]=wl_subcompositor_get_subsurface(client.subcompositor,client.children[i],client.surface);
+        wl_subsurface_set_position(client.subs[i],10+(int)i*10,10+(int)i*10);
+        paint_child(&client,i,i?0xffff00ff:0xff0000ff);
+    }
     xdg_surface_add_listener(client.xdg,&windows_surface_listener,&client); client.top=xdg_surface_get_toplevel(client.xdg);
     xdg_toplevel_add_listener(client.top,&top_listener,&client); xdg_toplevel_set_title(client.top,client.color==1?"A":"B");
     wl_surface_commit(client.surface);
     while (!client.done && wl_display_dispatch(client.display)>=0) {}
     if (client.popup) { xdg_popup_destroy(client.popup); xdg_surface_destroy(client.popup_xdg); wl_surface_destroy(client.popup_surface); }
+    for (unsigned i=0;i<2;i++) if (client.subs[i]) { wl_subsurface_destroy(client.subs[i]); wl_surface_destroy(client.children[i]); }
     xdg_toplevel_destroy(client.top); xdg_surface_destroy(client.xdg); wl_surface_destroy(client.surface);
     if (client.keyboard) wl_keyboard_release(client.keyboard);
     if (client.pointer) wl_pointer_release(client.pointer);
-    wl_seat_destroy(client.seat); xdg_wm_base_destroy(client.shell); wl_shm_destroy(client.shm); wl_compositor_destroy(client.compositor); wl_registry_destroy(registry);
+    wl_seat_destroy(client.seat); xdg_wm_base_destroy(client.shell); wl_shm_destroy(client.shm); if (client.subcompositor) wl_subcompositor_destroy(client.subcompositor); wl_compositor_destroy(client.compositor); wl_registry_destroy(registry);
     wl_display_flush(client.display); wl_display_disconnect(client.display); fprintf(client.log,"EXIT\n"); fclose(client.log);
     return client.done ? 0 : 4;
 }

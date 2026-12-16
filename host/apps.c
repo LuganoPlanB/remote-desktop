@@ -131,15 +131,52 @@ static void child_error_to(int fd, int error, int stage) {
 }
 static int child_stage;
 static void child_error(int error) { child_error_to(3, error, child_stage); }
+extern char **environ;
+/* Prepare environment and PATH before fork. Encoding may run in another
+ * thread; the child uses only async-signal-safe setup and execve. */
+static void paths_free(char **paths) {
+    if (paths) { for (size_t i=0;paths[i];i++) free(paths[i]);free(paths); }
+}
+static char **executable_paths(const char *name,int *error) {
+    const char *path=getenv("PATH"); if (!path) path="/usr/bin:/bin";
+    size_t count=1;
+    if (!strchr(name,'/')) for (const char *p=path;*p;p++) if (*p==':') count++;
+    if (count>4096) { *error=E2BIG;return NULL; }
+    char **paths=calloc(count+1,sizeof(char *));if (!paths) return NULL;
+    if (strchr(name,'/')) { paths[0]=strdup(name);if (!paths[0]) { free(paths);return NULL; }return paths; }
+    size_t used=0;
+    for (const char *entry=path;;) {
+        const char *end=strchr(entry,':'); size_t length=end?(size_t)(end-entry):strlen(entry);
+        char *candidate=NULL;
+        if (asprintf(&candidate,"%.*s%s%s",(int)length,entry,length?"/":"",name)<0) { paths_free(paths);return NULL; }
+        paths[used++]=candidate;
+        if (!end) break;
+        entry=end+1;
+    }
+    return paths;
+}
 int apps_spawn(struct app_manager *manager, char *const argv[], pid_t *pid) {
     if (!argv || !argv[0] || !argv[0][0]) return EINVAL;
     struct managed_app *app = calloc(1, sizeof(*app));
     if (!app) return ENOMEM;
     int pipe_fds[2];
     if (pipe2(pipe_fds, O_CLOEXEC | O_NONBLOCK) != 0) { int error = errno; free(app); return error; }
+    size_t variables=0; while (environ[variables]) variables++;
+    char **environment=calloc(variables+3,sizeof(char *));
+    char *runtime=NULL;
+    if (!environment || asprintf(&runtime,"XDG_RUNTIME_DIR=%s",manager->runtime)<0) {
+        free(environment);free(app);close(pipe_fds[0]);close(pipe_fds[1]);return ENOMEM;
+    }
+    size_t used=0;
+    for (size_t i=0;i<variables;i++) if (strncmp(environ[i],"XDG_RUNTIME_DIR=",16) &&
+        strncmp(environ[i],"WAYLAND_DISPLAY=",16) && strncmp(environ[i],"WAYLAND_SOCKET=",15) &&
+        strncmp(environ[i],"DISPLAY=",8)) environment[used++]=environ[i];
+    environment[used++]=runtime;environment[used++]="WAYLAND_DISPLAY=wayremote-0";
+    int resolve_error=ENOMEM; char **programs=executable_paths(argv[0],&resolve_error);
     pid_t child = fork();
     if (child < 0) {
-        int error = errno; close(pipe_fds[0]); close(pipe_fds[1]); free(app); return error;
+        int error = errno; close(pipe_fds[0]); close(pipe_fds[1]); free(app);
+        paths_free(programs);free(runtime);free(environment);return error;
     }
     if (child == 0) {
         if (pipe_fds[1] != 3 && dup3(pipe_fds[1], 3, O_CLOEXEC) < 0) child_error_to(pipe_fds[1], errno, 1);
@@ -158,13 +195,18 @@ int apps_spawn(struct app_manager *manager, char *const argv[], pid_t *pid) {
         struct sigaction action = {.sa_handler = SIG_DFL}; sigemptyset(&action.sa_mask);
         for (int sig = 1; sig < NSIG; sig++) if (sig != SIGKILL && sig != SIGSTOP &&
                 sigaction(sig, &action, NULL) && errno != EINVAL) child_error(errno);
-        if (setpgid(0, 0) != 0 || setenv("XDG_RUNTIME_DIR", manager->runtime, 1) != 0 ||
-                setenv("WAYLAND_DISPLAY", "wayremote-0", 1) != 0 ||
-                unsetenv("WAYLAND_SOCKET") != 0 || unsetenv("DISPLAY") != 0) child_error(errno);
+        if (setpgid(0, 0) != 0) child_error(errno);
         child_stage = 4;
-        execvp(argv[0], argv);
-        child_error(errno);
+        if (!programs) child_error(resolve_error);
+        int exec_error=ENOENT;
+        for (size_t i=0;programs[i];i++) {
+            execve(programs[i], argv, environment);
+            if (errno==EACCES) exec_error=EACCES;
+            else if (errno!=ENOENT && errno!=ENOTDIR) child_error(errno);
+        }
+        child_error(exec_error);
     }
+    paths_free(programs);free(runtime);free(environment);
     close(pipe_fds[1]);
     app->manager = manager; app->pid = child; app->status_fd = pipe_fds[0];
     app->status_source = wl_event_loop_add_fd(manager->loop, pipe_fds[0], WL_EVENT_READABLE, exec_status, app);

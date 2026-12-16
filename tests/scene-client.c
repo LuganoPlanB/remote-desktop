@@ -5,11 +5,13 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include "xdg-shell-client-protocol.h"
+struct slot { struct client *client;unsigned index; };
 struct client {
     struct wl_display *display;
     struct wl_compositor *compositor;
@@ -22,7 +24,20 @@ struct client {
     struct wl_callback *callback;
     unsigned frames, outputs, seats, subcompositors;
     bool configured, done, hold;
+    bool noise;
+    int width,height;
+    uint32_t *pixels;
+    size_t size;
+    FILE *log;
+    unsigned seed;
+    bool available[3];struct slot slots[3];
 };
+static volatile sig_atomic_t pause_noise;
+static void pause_drawing(int number) { (void)number;pause_noise=1; }
+static void release(void *data,struct wl_buffer *buffer) {
+    (void)buffer;struct slot *slot=data;slot->client->available[slot->index]=true;
+}
+static const struct wl_buffer_listener buffer_listener={.release=release};
 static void ping(void *data, struct xdg_wm_base *shell, uint32_t serial) {
     (void)data; xdg_wm_base_pong(shell, serial);
 }
@@ -51,15 +66,33 @@ static void frame_done(void *data, struct wl_callback *callback, uint32_t time) 
     struct client *client = data;
     wl_callback_destroy(callback); client->callback = NULL;
     printf("FRAME %u time=%u\n", ++client->frames, time);
-    if (client->hold || client->frames < 3) draw(client);
+    if (client->noise) {
+        fprintf(client->log,"CALLBACK seed=%u time=%u\n",client->seed,time);
+        if (pause_noise) { fprintf(client->log,"PAUSED seed=%u\n",client->seed);return; }
+    }
+    if (client->noise || client->hold || client->frames < 3) draw(client);
     else client->done = true;
 }
 static const struct wl_callback_listener frame_listener = {.done = frame_done};
 static void draw(struct client *client) {
+    unsigned index=client->frames%3;
+    if (client->noise) {
+        if (!client->available[index]) {
+            for (index=0;index<3 && !client->available[index];index++) {}
+            if (index==3) { fprintf(client->log,"FAIL no released SHM buffer\n");client->done=true;return; }
+        }
+        client->seed++;
+        for (int y=0;y<client->height;y++) for (int x=0;x<client->width;x++) {
+            uint32_t v=(uint32_t)(y*client->width+x)^(client->seed*0x9e3779b9u);
+            v^=v>>16;v*=0x7feb352du;v^=v>>15;v*=0x846ca68bu;v^=v>>16;
+            client->pixels[((size_t)index*client->width*client->height)+(size_t)y*client->width+x]=0xff000000|(v&0xffffff);
+        }
+    }
     client->callback = wl_surface_frame(client->surface);
     wl_callback_add_listener(client->callback, &frame_listener, client);
-    wl_surface_attach(client->surface, client->buffers[client->frames % 3], 0, 0);
-    wl_surface_damage_buffer(client->surface, 0, 0, 160, 100);
+    wl_surface_attach(client->surface, client->buffers[index], 0, 0);
+    client->available[index]=false;
+    wl_surface_damage_buffer(client->surface, 0, 0, client->width, client->height);
     wl_surface_commit(client->surface);
 }
 static void configure(void *data, struct xdg_surface *surface, uint32_t serial) {
@@ -80,8 +113,16 @@ static const struct xdg_toplevel_listener top_listener = {
 };
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
-    struct client client = {0};
+    struct client client = {.width=160,.height=100};
     if (argc == 2 && !strcmp(argv[1], "--hold")) client.hold = true;
+    else if (argc==3 && !strcmp(argv[1],"--noise")) {
+        client.noise=true;client.width=1240;client.height=670;
+        client.log=fopen(argv[2],"w");if (!client.log) return 2;
+        setvbuf(client.log,NULL,_IOLBF,0);
+        fprintf(client.log,"PID %ld\n",(long)getpid());
+        struct sigaction action={.sa_handler=pause_drawing,.sa_flags=SA_RESTART};
+        sigemptyset(&action.sa_mask);sigaction(SIGUSR1,&action,NULL);
+    }
     else if (argc != 1) return 2;
     client.display = wl_display_connect(NULL);
     if (!client.display) return 1;
@@ -93,18 +134,22 @@ int main(int argc, char **argv) {
     puts("REGISTRY compositor shm xdg-shell output=1 seat=1 subcompositor=1");
     char name[] = "/tmp/wayremote-fixture-XXXXXX";
     int fd = mkstemp(name); unlink(name);
-    size_t size = 160 * 100 * 4 * 3;
+    size_t size = (size_t)client.width * client.height * 4 * 3;
     if (fd < 0 || ftruncate(fd, (off_t)size) < 0) return 3;
     uint32_t *pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (pixels == MAP_FAILED) return 3;
+    client.pixels=pixels;client.size=size;
     const uint32_t colors[] = {0xffcc2200, 0xff22cc44, 0xff2244cc};
     struct wl_shm_pool *pool = wl_shm_create_pool(client.shm, fd, (int)size);
     for (unsigned i = 0; i < 3; i++) {
-        for (unsigned p = 0; p < 160 * 100; p++) pixels[i * 160 * 100 + p] = colors[i];
-        client.buffers[i] = wl_shm_pool_create_buffer(pool, (int)i * 160 * 100 * 4,
-            160, 100, 160 * 4, WL_SHM_FORMAT_XRGB8888);
+        for (int p = 0; p < client.width * client.height; p++) pixels[(size_t)i * client.width * client.height + p] = colors[i];
+        client.buffers[i] = wl_shm_pool_create_buffer(pool, (int)i * client.width * client.height * 4,
+            client.width, client.height, client.width * 4, WL_SHM_FORMAT_XRGB8888);
+        client.available[i]=true;client.slots[i]=(struct slot){.client=&client,.index=i};
+        wl_buffer_add_listener(client.buffers[i],&buffer_listener,&client.slots[i]);
     }
-    wl_shm_pool_destroy(pool); close(fd); munmap(pixels, size);
+    wl_shm_pool_destroy(pool); close(fd);
+    if (!client.noise) munmap(pixels,size);
     client.surface = wl_compositor_create_surface(client.compositor);
     client.xdg = xdg_wm_base_get_xdg_surface(client.shell, client.surface);
     xdg_surface_add_listener(client.xdg, &surface_listener, &client);
@@ -122,5 +167,6 @@ int main(int argc, char **argv) {
     wl_compositor_destroy(client.compositor); wl_registry_destroy(registry);
     wl_display_flush(client.display); wl_display_disconnect(client.display);
     puts("UNMAP DESTROY");
+    if (client.noise) { munmap(client.pixels,client.size);fclose(client.log); }
     return client.frames == 3 ? 0 : 4;
 }

@@ -81,7 +81,13 @@ def all_checks():
         result = owner()
     if not result:
         result = relay()
-    return result if result else signals()
+    if not result:
+        result = signals()
+    if not result:
+        result = capture()
+    if not result:
+        result = wire()
+    return result if result else pacing()
 
 
 def scene(build=None):
@@ -108,17 +114,20 @@ def windows(build=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'all'])
-    parser.add_argument('--build-dir', type=Path, help='existing dependency build for static/scene/windows/owner/relay/signals checks')
+    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'all'])
+    parser.add_argument('--build-dir', type=Path, help='existing dependency build for static/scene/windows/owner/relay/signals/capture/wire/pacing checks')
     args = parser.parse_args()
-    if args.build_dir and args.group not in ('static', 'scene', 'windows', 'owner', 'relay', 'signals'):
-        parser.error('--build-dir applies only to static, scene, windows, owner, relay or signals')
+    if args.build_dir and args.group not in ('static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing'):
+        parser.error('--build-dir applies only to static, scene, windows, owner, relay, signals, capture, wire or pacing')
     return {'deps': deps, 'static': lambda: static(args.build_dir.resolve() if args.build_dir else None),
             'scene': lambda: scene(args.build_dir.resolve() if args.build_dir else None),
             'windows': lambda: windows(args.build_dir.resolve() if args.build_dir else None),
             'owner': lambda: owner(args.build_dir.resolve() if args.build_dir else None),
             'relay': lambda: relay(args.build_dir.resolve() if args.build_dir else None),
             'signals': lambda: signals(args.build_dir.resolve() if args.build_dir else None),
+            'capture': lambda: capture(args.build_dir.resolve() if args.build_dir else None),
+            'wire': lambda: wire(args.build_dir.resolve() if args.build_dir else None),
+            'pacing': lambda: pacing(args.build_dir.resolve() if args.build_dir else None),
             'all': all_checks}[args.group]()
 
 
@@ -144,6 +153,27 @@ def relay(build=None):
 
 def signals(build=None):
     return owner(build, 'signals')
+
+
+def wire(build=None):
+    return owner(build, 'wire')
+
+
+def pacing(build=None):
+    return owner(build, 'pacing')
+
+
+def capture(build=None):
+    if build is None:
+        selection = ROOT / 'build/last-deps.txt'
+        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+    result = build_host(build, 'capture-build.log')
+    if not result:
+        result = bounded([build / 'host/capture-unit'], os.environ.copy(), 10)
+    if not result:
+        result = bounded([sys.executable, ROOT / 'tests/capture.py'],
+                         dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
+    return result
 
 
 if __name__ == '__main__':

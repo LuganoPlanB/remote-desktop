@@ -1,6 +1,6 @@
 # Source origins and notices
 
-The planned client that reuses the reference decoder will be GPL-3.0-or-later.
+The client decoder and its profile guard are GPL-3.0-or-later.
 The host's own source license is unspecified pending owner selection; the GPL
 texts here apply to the components identified below. The desktop scene and
 listener structure adapts TinyWL from wlroots 0.20.3, commit
@@ -23,6 +23,7 @@ directory and make the matching source archives available with their build.
 | Bison 3.8.2 | native build tool only | GPL v3+, bison-COPYING; generated parsers carry upstream skeleton exception notices |
 | musl 1.2.5 | toolchain target runtime | MIT and component terms, musl-COPYRIGHT |
 | GCC 15.1.0 libgcc | toolchain target runtime | GPL v3 with Runtime Library Exception, GPL-3 and GCC-COPYING.RUNTIME |
+| sixel-desktop VT and SIXEL decoder | client decoder, pinned unmodified subset | GPL-3.0-or-later, ssh-desktop-GPL-3.0; client/vendor/ssh-desktop/provenance.json |
 | xkeyboard-config 2.44 | source of compiled-in US keymap | component terms, xkeyboard-config-COPYING; source/output hashes in tools/keymap-source.json |
 
 libdrm has no root COPYING file. `libdrm-file-notices.txt` preserves its unique
@@ -48,3 +49,10 @@ Additional runtime notice sources:
 The private native scanner also links the build machine's Expat; its binary is
 a build tool, outside the distributed static host. Preserve the build machine
 package's notice if separately distributing that tool.
+
+The imported decoder source is from https://github.com/dyne/sixel-desktop.git,
+commit `9596a9e753f3ac4c03c934a79891bb77c9fcc463`. The seven source/header
+files retain their original Dyne.org copyright and SPDX notices and are shipped
+under `client/vendor/ssh-desktop/` with their exact hashes and source paths.
+No SDL, SSH launcher or X11 server source is imported. The host wire code is an
+independent implementation of the cited XLibre SIXEL+ v1 specification.

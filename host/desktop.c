@@ -3,6 +3,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "desktop.h"
 #include "apps.h"
+#include "capture.h"
+#include "cursor.h"
 #include "us-keymap.h"
 #include <errno.h>
 #include <signal.h>
@@ -30,6 +32,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/interfaces/wlr_keyboard.h>
+#include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/util/edges.h>
 
 enum { WIDTH = 1280, HEIGHT = 720 };
@@ -46,6 +49,10 @@ struct desktop {
     struct wlr_seat *seat;
     struct wlr_keyboard keyboard;
     struct app_manager apps;
+    struct capture capture;
+    struct wlr_output_cursor *cursor;
+    struct wl_event_source *capture_retry;
+    unsigned capture_attempts, test_read_failures;
     struct wl_list windows;
     struct window *focused, *grabbed;
     double pointer_x, pointer_y, grab_x, grab_y;
@@ -66,6 +73,39 @@ struct desktop {
     const struct desktop_hooks *hooks;
     const char *snapshots;
 };
+const struct capture *desktop_snapshot(struct desktop *desktop) {
+    return desktop->capture.valid && !desktop->capture.needs_full ? &desktop->capture : NULL;
+}
+unsigned desktop_callbacks(struct desktop *desktop) { return desktop->callbacks; }
+/* The output owns a lock on this image after set_buffer. The producer drops
+ * its reference immediately; reads are paired and no theme assets are needed. */
+struct cursor_image { struct wlr_buffer base; uint32_t pixels[12][8]; };
+static void cursor_destroy(struct wlr_buffer *buffer) { free(buffer); }
+static bool cursor_read(struct wlr_buffer *buffer, uint32_t flags, void **pixels,
+        uint32_t *format, size_t *stride) {
+    if (flags != WLR_BUFFER_DATA_PTR_ACCESS_READ) return false;
+    struct cursor_image *image = (struct cursor_image *)buffer;
+    *pixels = image->pixels; *format = DRM_FORMAT_ARGB8888; *stride = 8 * 4;
+    return true;
+}
+static void cursor_end(struct wlr_buffer *buffer) { (void)buffer; }
+static bool show_cursor(struct desktop *desktop, int x, int y) {
+    if (!desktop->cursor) {
+        static const struct wlr_buffer_impl impl = {.destroy = cursor_destroy,
+            .begin_data_ptr_access = cursor_read, .end_data_ptr_access = cursor_end};
+        struct cursor_image *image = calloc(1, sizeof(*image));
+        if (!image) return false;
+        wlr_buffer_init(&image->base, &impl, 8, 12);
+        for (int row = 0; row < 12; row++) for (int col = 0; col < 8; col++)
+            image->pixels[row][col] = fallback_cursor[row][col] == '#' ? 0xff000000 :
+                fallback_cursor[row][col] == 'w' ? 0xffffffff : 0;
+        desktop->cursor = wlr_output_cursor_create(desktop->output);
+        bool ok = desktop->cursor && wlr_output_cursor_set_buffer(desktop->cursor, &image->base, 0, 0);
+        wlr_buffer_drop(&image->base);
+        if (!ok) return false;
+    }
+    return wlr_output_cursor_move(desktop->cursor, x, y);
+}
 struct window {
     struct wl_list link;
     struct desktop *desktop;
@@ -291,42 +331,56 @@ static void new_popup(struct wl_listener *listener, void *data) {
     popup->commit.notify = popup_commit; wl_signal_add(&xdg->base->surface->events.commit, &popup->commit);
     popup->destroy.notify = popup_destroy; wl_signal_add(&xdg->events.destroy, &popup->destroy);
 }
-/* Optional diagnostic snapshots are copies of successful output commits, never
- * borrowed buffers. Tests independently compare every RGB byte. */
+/* Diagnostic files use the same owned snapshot as a newly attached viewer. */
+static bool snapshot_write(struct desktop *desktop, const char *name) {
+    if (!desktop->snapshots || !desktop_snapshot(desktop)) return false;
+    char path[4096];
+    int length = snprintf(path, sizeof(path), "%s/%s", desktop->snapshots, name);
+    if (length < 0 || length >= (int)sizeof(path)) return false;
+    FILE *file = fopen(path, "wb");
+    if (!file) return false;
+    bool ok = fprintf(file, "P6\n%d %d\n255\n", WIDTH, HEIGHT) > 0 &&
+        fwrite(desktop->capture.rgb, WIDTH * HEIGHT * 3, 1, file) == 1;
+    if (fclose(file)) ok = false;
+    return ok;
+}
+static int retry_capture(void *data) {
+    struct desktop *desktop=data;
+    if (desktop->output && desktop->scene_output) {
+        wlr_damage_ring_add_whole(&desktop->scene_output->damage_ring);
+        wlr_output_schedule_frame(desktop->output);
+    }
+    return 0;
+}
 static void output_commit(struct wl_listener *listener, void *data) {
     struct desktop *desktop = wl_container_of(listener, desktop, commit);
     struct wlr_output_event_commit *event = data;
     if (!(event->state->committed & WLR_OUTPUT_STATE_BUFFER)) return;
     desktop->commits++;
-    if (!desktop->snapshots) return;
-    void *pixels; uint32_t format; size_t stride;
-    struct wlr_buffer *buffer = event->state->buffer;
-    if (!buffer || !wlr_buffer_begin_data_ptr_access(buffer,
-            WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &stride)) goto fail;
-    bool ok = buffer->width == WIDTH && buffer->height == HEIGHT &&
-        stride >= WIDTH * 4 && (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_ARGB8888);
-    char path[4096]; FILE *file = NULL;
-    if (ok && snprintf(path, sizeof(path), "%s/%06u.ppm", desktop->snapshots,
-            desktop->commits) < (int)sizeof(path)) file = fopen(path, "wb");
-    ok = ok && file;
-    if (ok) {
-        ok = fprintf(file, "P6\n%d %d\n255\n", WIDTH, HEIGHT) > 0;
-        for (int y = 0; y < HEIGHT && ok; y++) {
-            unsigned char rgb[WIDTH * 3];
-            for (int x = 0; x < WIDTH; x++) {
-                uint32_t pixel;
-                memcpy(&pixel, (char *)pixels + y * stride + x * 4, 4);
-                rgb[x * 3] = pixel >> 16; rgb[x * 3 + 1] = pixel >> 8; rgb[x * 3 + 2] = pixel;
-            }
-            ok = fwrite(rgb, sizeof(rgb), 1, file) == 1;
+    struct wlr_output_state injected;
+    const struct wlr_output_state *state=event->state;
+    if (desktop->test_read_failures) {
+        desktop->test_read_failures--; injected=*state; injected.buffer=NULL; state=&injected;
+    }
+    if (!capture_commit(&desktop->capture, state)) {
+        /* Preserve the last successful image and recover with full damage on
+         * the next readable commit; failure never stops frame callbacks. */
+        fprintf(stderr, "CAPTURE readback failed generation=%llu\n",
+            (unsigned long long)desktop->capture.generation);
+        if (++desktop->capture_attempts < 4) wl_event_source_timer_update(desktop->capture_retry, 50);
+        else {
+            fprintf(stderr,"CAPTURE retries exhausted\n");
+            if (!desktop->ready) { desktop->failed=true; wl_display_terminate(desktop->display); }
+        }
+        return;
+    }
+    desktop->capture_attempts=0;
+    if (desktop->snapshots) {
+        char name[32]; snprintf(name, sizeof(name), "%06u.ppm", desktop->commits);
+        if (!snapshot_write(desktop, name)) {
+            desktop->failed = true; wl_display_terminate(desktop->display);
         }
     }
-    if (file && fclose(file) != 0) ok = false;
-    wlr_buffer_end_data_ptr_access(buffer);
-    if (ok) return;
-fail:
-    desktop->failed = true;
-    wl_display_terminate(desktop->display);
 }
 static void output_frame(struct wl_listener *listener, void *data) {
     (void)data;
@@ -338,7 +392,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(desktop->scene_output, &now);
     desktop->callbacks++;
-    if (!desktop->ready && desktop->commits && !desktop->failed && !desktop->initial_pending) {
+    if (!desktop->ready && desktop_snapshot(desktop) && !desktop->failed && !desktop->initial_pending) {
         desktop->ready = true;
         if (desktop->hooks) desktop->hooks->ready(desktop->hooks->data);
         printf("READY wayland=wayremote-0 size=1280x720 scale=1 outputs=1 pid=%ld\n", (long)getpid());
@@ -347,6 +401,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     struct desktop *desktop = wl_container_of(listener, desktop, output_destroy);
+    if (desktop->cursor) { wlr_output_cursor_destroy(desktop->cursor); desktop->cursor = NULL; }
     if (desktop->locked) {
         wlr_output_lock_software_cursors(desktop->output, false);
         wlr_output_lock_attach_render(desktop->output, false);
@@ -438,11 +493,21 @@ static void control_line(struct desktop *desktop, char *line) {
         error = desktop_spawn(desktop, fields + 1, &pid);
         if (!error) printf("SPAWN pid=%ld\n", (long)pid);
     } else if (count == 1 && !strcmp(fields[0], "close")) { desktop_close_focused(desktop); error = 0; }
+    else if (count == 1 && !strcmp(fields[0], "snapshot")) {
+        if (snapshot_write(desktop, "current.rgb")) {
+            printf("SNAPSHOT generation=%llu\n", (unsigned long long)desktop->capture.generation);
+            error = 0;
+        }
+    }
+    else if (count == 1 && !strcmp(fields[0], "read-fail")) {
+        desktop->test_read_failures=1; retry_capture(desktop); error=0;
+    }
     else if (count == 3) {
         char *end_x, *end_y;
         long x = strtol(fields[1], &end_x, 10), y = strtol(fields[2], &end_y, 10);
         if (*fields[1] && *fields[2] && !*end_x && !*end_y && x >= 0 && x <= 4096 && y >= 0 && y <= 4096) {
             if (!strcmp(fields[0], "motion")) { desktop_pointer_motion(desktop, x, y); error = 0; }
+            else if (!strcmp(fields[0], "cursor") && desktop->output && show_cursor(desktop, x, y)) error = 0;
             else if (!strcmp(fields[0], "button") && y <= 1) { desktop_pointer_button(desktop, (uint32_t)x, y); error = 0; }
             else if (!strcmp(fields[0], "key") && x < 768 && y <= 1) { desktop_key(desktop, (uint32_t)x, y); error = 0; }
         }
@@ -472,6 +537,7 @@ static int control_ready(int fd, uint32_t mask, void *data) {
 int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     int baseline_fds = count_fds();
     struct desktop desktop = {.control_fd = -1, .hooks = hooks};
+    capture_init(&desktop.capture, WIDTH, HEIGHT);
     wl_list_init(&desktop.windows);
     char **startup = NULL;
     bool inject_failure = false;
@@ -479,6 +545,9 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--snapshots") && i + 1 < argc) desktop.snapshots = argv[++i];
         else if (!strcmp(argv[i], "--fail-init")) inject_failure = true;
+        else if (!strcmp(argv[i], "--test-read-failures") && i+1<argc) {
+            desktop.test_read_failures=(unsigned)strtoul(argv[++i],NULL,10);
+        }
         else if (!strcmp(argv[i], "--test-control-fd") && i + 1 < argc) {
             char *end; long fd = strtol(argv[++i], &end, 10);
             if (*end || fd < 3 || fd > 65535) return 2;
@@ -504,6 +573,8 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     desktop.display = wl_display_create();
     if (!desktop.display) goto cleanup;
     struct wl_event_loop *loop = wl_display_get_event_loop(desktop.display);
+    desktop.capture_retry=wl_event_loop_add_timer(loop,retry_capture,&desktop);
+    if (!desktop.capture_retry) goto cleanup;
     if (hooks && !hooks->setup(&desktop, desktop.display, hooks->data)) goto cleanup;
     if (desktop.control_fd >= 0) {
         int flags = fcntl(desktop.control_fd, F_GETFL);
@@ -575,6 +646,7 @@ cleanup:
     if (desktop.sigint) wl_event_source_remove(desktop.sigint);
     if (desktop.sigterm) wl_event_source_remove(desktop.sigterm);
     if (desktop.unplug) wl_event_source_remove(desktop.unplug);
+    if (desktop.capture_retry) wl_event_source_remove(desktop.capture_retry);
     if (desktop.listeners) {
         wl_list_remove(&desktop.new_toplevel.link);
         wl_list_remove(&desktop.new_popup.link);
@@ -586,6 +658,7 @@ cleanup:
     if (desktop.allocator) wlr_allocator_destroy(desktop.allocator);
     if (desktop.renderer) wlr_renderer_destroy(desktop.renderer);
     if (desktop.display) wl_display_destroy(desktop.display);
+    capture_finish(&desktop.capture);
     int remaining_fds = count_fds();
     printf("STOP maps=%u unmaps=%u destroys=%u commits=%u callbacks=%u outputs_destroyed=%u fds_before=%d fds_after=%d\n",
         desktop.maps, desktop.unmaps, desktop.destroys, desktop.commits,

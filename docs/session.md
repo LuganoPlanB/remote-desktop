@@ -91,13 +91,14 @@ records fail closed. No record is interpreted through a shell.
 | Type | Request | Body and effect |
 |---:|---|---|
 | 1 | HELLO | Empty; reserve the sole viewer, return a random lease, or BUSY |
-| 2 | NEGOTIATE | Empty; activate that connection's reserved lease |
+| 2 | NEGOTIATE | Empty for control-only fixtures, or u32 profile=1 for the graphics viewer; activate the reserved lease |
 | 3 | PING | Empty; renew the active viewer's heartbeat |
 | 4 | EXEC | argc:u32, then length:u32 + bytes per argument, at most 64 args; no NUL bytes, argv[0] nonempty |
 | 5 | STOP | Empty; independent explicit stop bound to the discovered owner generation |
 | 6 | DETACH | Empty; release the viewer without stopping apps |
 | 7 | INPUT | kind:u32, first:u32, second:u32 |
 | 8 | QUIT | Empty; stop only through the current negotiated viewer connection and lease |
+| 9 | VT_REPLY | Exact terminal replies, only for the graphics profile |
 
 Input kind 1 is Linux key code (0..767) and pressed state (0 or 1). Kind 2 is
 absolute output x (0..1279), y (0..719). Kind 3 is Linux pointer button
@@ -121,14 +122,20 @@ The local relay negotiates the lease and emits a bounded readiness line:
 WAYREMOTE/1 attached instance=32_HEX_DIGITS lease=32_HEX_DIGITS\n
 ```
 
-At this milestone it forwards the test peer's framed input and owner replies;
-the SIXEL+ stream is added next. Upstream must send valid input or PING records
+After readiness it forwards only the clean [SIXEL+ stream](wire.md) to stdout,
+consuming private owner envelopes and control replies internally. Upstream must send valid input or PING records
 while idle; the relay does not manufacture viewer liveness. It buffers only
 complete upstream records, so partial writes cannot interleave with controls.
 Its two transport queues each hold at most one maximum-sized record. Closing
 stdin, losing transport or killing the relay detaches. SIGINT requests QUIT on
 the existing generation and lease; an old delayed relay cannot stop a later
 owner. A blocked downstream has a three-second drain deadline.
+
+Closing DETACH and QUIT requests stop presentation and discard pending image
+bytes, so an unread stdout does not delay their owner response. DETACH confirms
+lease release. QUIT and terminal SIGINT wait for confirmed cleanup even after
+stdin EOF. Numbered-frame ACK deadlines are independent of heartbeat traffic;
+see [wire.md](wire.md) for graphics storage bounds and pacing.
 
 Exit codes are stable: 0 success, 1 operational or exec error, 2 usage error,
 3 absent, 4 BUSY, 5 stale generation/lease, 6 malformed protocol, 7 timeout,

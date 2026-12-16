@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include <sys/types.h>
 struct desktop;
+struct capture;
+const struct capture *desktop_snapshot(struct desktop *desktop);
+unsigned desktop_callbacks(struct desktop *desktop);
 struct wl_display;
 struct desktop_hooks {
     bool (*setup)(struct desktop *, struct wl_display *, void *);

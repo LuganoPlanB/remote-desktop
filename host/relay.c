@@ -122,32 +122,67 @@ static int buffered(int fd, void *target, size_t size, unsigned char *pending, s
 static int quit_viewer(int fd, const unsigned char instance[16], const unsigned char lease[16],
         unsigned char *upstream, size_t up, unsigned char *downstream, size_t down) {
     long long deadline = now_ms() + 1000;
-    unsigned char header[WR_HEADER], body[12]; wr_header(header, WR_QUIT, 0, instance, lease);
+    unsigned char header[WR_HEADER], body[WR_MAX_BODY]; wr_header(header, WR_QUIT, 0, instance, lease);
     if (transfer(fd, upstream, up, true, true, deadline) || transfer(fd, header, sizeof(header), true, true, deadline)) return WR_INTERRUPTED;
     while (now_ms() < deadline) {
         if (buffered(fd, header, sizeof(header), downstream, &down, deadline) || !wr_valid(header) ||
-                wr_get(header + 8) != 12 || memcmp(header + 16, instance, 16) || memcmp(header + 32, lease, 16) ||
-                buffered(fd, body, sizeof(body), downstream, &down, deadline)) return WR_INTERRUPTED;
-        if (wr_type(header) == (WR_REPLY | WR_QUIT)) return wr_get(body) == WR_OK ? owner_wait_stopped(instance) : WR_INTERRUPTED;
+                memcmp(header + 16, instance, 16) || memcmp(header + 32, lease, 16) ||
+                buffered(fd, body, wr_get(header+8), downstream, &down, deadline)) return WR_INTERRUPTED;
+        if (wr_type(header) == (WR_REPLY | WR_QUIT) && wr_get(header+8)==12)
+            return wr_get(body) == WR_OK ? owner_wait_stopped(instance) : WR_INTERRUPTED;
     }
     return WR_INTERRUPTED;
 }
 static int proxy(int fd, const unsigned char instance[16], const unsigned char lease[16]) {
     unsigned char upstream[WR_HEADER + WR_MAX_BODY], downstream[WR_HEADER + WR_MAX_BODY], input[WR_HEADER + WR_MAX_BODY];
+    unsigned char owner[WR_HEADER+WR_MAX_BODY]; size_t owner_used=0;
     size_t up = 0, down = 0, received = 0; bool ended = false;
-    long long drain = 0, record_deadline = 0;
+    bool quit_requested=false,detach_requested=false;
+    long long drain = 0, record_deadline = 0,quit_deadline=0;
     for (;;) {
-        if (interrupted) return quit_viewer(fd, instance, lease, upstream, up, downstream, down);
-        if (ended && !down) return WR_OK;
+        if (interrupted && !quit_requested) return quit_viewer(fd, instance, lease, upstream, up, owner, owner_used);
         long long now = now_ms();
+        if (quit_deadline && now>=quit_deadline) return quit_requested?WR_INTERRUPTED:WR_TIMEOUT;
         if ((drain && now >= drain) || (record_deadline && now >= record_deadline)) return WR_TIMEOUT;
         size_t need = received < WR_HEADER ? WR_HEADER : WR_HEADER + wr_get(input + 8);
         if (received == need && up <= sizeof(upstream) - need) {
+            if (wr_type(input)==WR_QUIT || wr_type(input)==WR_DETACH) {
+                quit_requested=wr_type(input)==WR_QUIT;detach_requested=!quit_requested;
+                quit_deadline=now_ms()+4000;
+                /* A closing viewer no longer needs pending image pixels. Drain
+                 * owner graphics internally so its QUIT result can arrive even
+                 * while stdout is unread. */
+                down=0;drain=0;
+            }
             memcpy(upstream + up, input, need); up += need; received = 0; need = WR_HEADER; record_deadline = 0;
         }
-        struct pollfd fds[] = {{.fd = fd, .events = ended ? 0 : (down < sizeof(downstream) ? POLLIN : 0) | (up ? POLLOUT : 0)},
-            {.fd = STDIN_FILENO, .events = !ended && received < need ? POLLIN : 0},
-            {.fd = STDOUT_FILENO, .events = down ? POLLOUT : 0}};
+        size_t owner_need=owner_used<WR_HEADER?WR_HEADER:WR_HEADER+wr_get(owner+8);
+        if (owner_used==owner_need) {
+            unsigned type=wr_type(owner), size=wr_get(owner+8);
+            if (memcmp(owner+16,instance,16) || memcmp(owner+32,lease,16)) return WR_PROTOCOL;
+            if (type==WR_GRAPHICS) {
+                if (!size) return WR_PROTOCOL;
+                if (quit_requested || detach_requested) { owner_used=0;owner_need=WR_HEADER; }
+                else if (size<=sizeof(downstream)-down) {
+                    if (!down) drain=now_ms()+3000;
+                    memcpy(downstream+down,owner+WR_HEADER,size);down+=size;owner_used=0;owner_need=WR_HEADER;
+                }
+            } else {
+                if (!(type&WR_REPLY) || size!=12) return WR_PROTOCOL;
+                unsigned code=wr_get(owner+WR_HEADER);
+                if (code) return code<=WR_INTERRUPTED?(int)code:WR_PROTOCOL;
+                if (type==(WR_REPLY|WR_QUIT)) return owner_wait_stopped(instance);
+                if (type==(WR_REPLY|WR_DETACH) && detach_requested)
+                    return wr_get(owner+WR_HEADER+4)==WR_DETACHED?WR_OK:WR_PROTOCOL;
+                owner_used=0;owner_need=WR_HEADER;
+            }
+        }
+        if (ended && owner_used) return WR_PROTOCOL;
+        if (ended && !down) return quit_requested?WR_INTERRUPTED:detach_requested?WR_ERROR:WR_OK;
+        struct pollfd fds[] = {{.fd = ended?-1:fd, .events = ended ? 0 : (down < sizeof(downstream) ? POLLIN : 0) | (up ? POLLOUT : 0)},
+            {.fd = ended||quit_requested||detach_requested?-1:STDIN_FILENO, .events = !ended && !quit_requested && !detach_requested && received < need ? POLLIN : 0},
+            {.fd = down?STDOUT_FILENO:-1, .events = down ? POLLOUT : 0}};
+        if (owner_used==owner_need) fds[0].events &= ~POLLIN;
         int result = poll(fds, 3, 100);
         if (result < 0) { if (errno == EINTR) continue; return WR_ERROR; }
         if (fds[2].revents & POLLOUT) {
@@ -161,13 +196,16 @@ static int proxy(int fd, const unsigned char instance[16], const unsigned char l
             if (n > 0) { up -= (size_t)n; memmove(upstream, upstream + n, up); }
             else if (n < 0 && errno != EAGAIN && errno != EINTR) return WR_ERROR;
         }
-        if (fds[0].revents & POLLIN) {
-            ssize_t n = recv(fd, downstream + down, sizeof(downstream) - down, 0);
-            if (n > 0) { if (!down) drain = now_ms() + 3000; down += (size_t)n; }
+        if ((fds[0].revents & (POLLIN|POLLHUP)) && owner_used<owner_need) {
+            ssize_t n = recv(fd, owner+owner_used, owner_need-owner_used, 0);
+            if (n > 0) {
+                owner_used+=(size_t)n;
+                if (owner_used>=WR_HEADER && !wr_valid(owner)) return WR_PROTOCOL;
+            }
             else if (!n) ended = true;
             else if (errno != EAGAIN && errno != EINTR) return WR_ERROR;
         }
-        if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) ended = true;
+        if (fds[0].revents & (POLLERR | POLLNVAL)) return WR_ERROR;
         if (fds[1].revents & (POLLIN | POLLHUP)) {
             ssize_t n = read(STDIN_FILENO, input + received, need - received);
             if (n > 0) {
@@ -175,7 +213,10 @@ static int proxy(int fd, const unsigned char instance[16], const unsigned char l
                 received += (size_t)n;
                 if (received >= WR_HEADER && !wr_valid(input)) return WR_PROTOCOL;
             }
-            else if (!n) return WR_OK;
+            else if (!n) {
+                if (interrupted) return quit_viewer(fd,instance,lease,upstream,up,owner,owner_used);
+                return WR_OK;
+            }
             else if (errno != EAGAIN && errno != EINTR) return WR_ERROR;
         }
         if (fds[1].revents & (POLLERR | POLLNVAL)) return WR_ERROR;
@@ -199,7 +240,8 @@ int relay_main(int argc, char **argv) {
     int error = request(fd, WR_HELLO, instance, NULL, NULL, 0, reply);
     if (!error) {
         memcpy(lease, reply + 32, 16);
-        error = request(fd, WR_NEGOTIATE, instance, lease, NULL, 0, reply);
+        unsigned char profile[4];wr_put(profile,1);
+        error = request(fd, WR_NEGOTIATE, instance, lease, profile, sizeof(profile), reply);
     }
     if (error) { close(fd); fprintf(stderr, "attach error=%d%s\n", error, error == WR_BUSY ? " BUSY" : ""); return error; }
     int input_flags = fcntl(0, F_GETFL), output_flags = fcntl(1, F_GETFL);

@@ -1,0 +1,49 @@
+{
+  "repository": "https://github.com/dyne/sixel-desktop.git",
+  "revision": "9596a9e753f3ac4c03c934a79891bb77c9fcc463",
+  "license": "GPL-3.0-or-later",
+  "files": [
+    {
+      "path": "client/vendor/ssh-desktop/vt/vt.c",
+      "source": "src/vt/vt.c",
+      "sha256": "fb73a3e3b151fb4668bb0de416e862b830bee7a6f20fa785a6d3d200e628038b",
+      "bytes": 45187
+    },
+    {
+      "path": "client/vendor/ssh-desktop/vt/vt.h",
+      "source": "src/vt/vt.h",
+      "sha256": "70dce935ec6aff899a4bedb1614b4719c564b2105dedbf870287e0831f1cac36",
+      "bytes": 4587
+    },
+    {
+      "path": "client/vendor/ssh-desktop/vt/sixel-plus.h",
+      "source": "src/vt/sixel-plus.h",
+      "sha256": "65315284c3c1fe50941d0eb142a824445fe6209341e9fcaf01c6dc822b46ab4b",
+      "bytes": 611
+    },
+    {
+      "path": "client/vendor/ssh-desktop/sixel/sixel.c",
+      "source": "src/sixel/sixel.c",
+      "sha256": "e3ad983b756be8732aa7851407ac1d30156e5b46305256388e150bad5c42e2ee",
+      "bytes": 22313
+    },
+    {
+      "path": "client/vendor/ssh-desktop/sixel/sixel.h",
+      "source": "src/sixel/sixel.h",
+      "sha256": "5a56dd70fec71c814e0d57e5f3952f5133287dc36b411122e239d86c65bdbec0",
+      "bytes": 3571
+    },
+    {
+      "path": "client/vendor/ssh-desktop/sixel/palette.c",
+      "source": "src/sixel/palette.c",
+      "sha256": "d247d89f2f7f1b189715fb6679e9a80772042a4180597b2a27aee654b30c0c09",
+      "bytes": 3187
+    },
+    {
+      "path": "client/vendor/ssh-desktop/sixel/palette.h",
+      "source": "src/sixel/palette.h",
+      "sha256": "c08203d34aeb25a3f5e6b68a25384896f12bed69452351b779ce86f0c6dbc7cc",
+      "bytes": 366
+    }
+  ]
+}

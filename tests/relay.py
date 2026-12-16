@@ -275,7 +275,7 @@ class Relay(unittest.TestCase):
         generation = bytes.fromhex(re.search(rb'instance=([0-9a-f]{32})', greeting)[1].decode())
         lease = bytes.fromhex(re.search(rb'lease=([0-9a-f]{32})', greeting)[1].decode())
         process.stdin.write(frame(7, generation, lease, struct.pack('!III', 1, 30, 1))); process.stdin.flush()
-        self.assertEqual(response(process.stdout)[1][0], 0)
+        self.assertEqual(exact(process.stdout,8), b'\x1b[=1s\x1b[c')
         self.wait(lambda: f'COUNTER 1 pid={app}' in self.log())
         process.kill(); process.wait(timeout=3); process.stdin.close(); process.stderr.close()
         self.wait_detached()
