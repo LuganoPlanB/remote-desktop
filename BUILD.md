@@ -1,0 +1,112 @@
+# Static host build
+
+Linux x86-64 is the initial build and target platform. Install build prerequisites
+through your normal environment: Python >=3.12 (tar extraction data filters),
+Meson >=1.3, Ninja, GNU Make, a native C compiler, pkg-config, m4 and native Expat
+development files. Tests additionally use nm, readelf and bubblewrap with working
+unprivileged Linux namespaces. Bash runs the two
+entry points. ShellCheck is useful for their syntax/lint gate. No command installs
+system packages or changes services. The build downloads sources only when
+explicitly run without `--offline`.
+
+The existing Dyne musl toolchain belongs at `/opt/dyne/gcc-musl`. Its exact GCC
+15.1.0 executable and entire toolchain tree are pinned in `tools/toolchain.json`.
+The tree fingerprint covers compiler helpers, binutils, target headers, libc,
+libgcc and startup objects. A mismatch fails rather than silently selecting the
+native compiler. Toolchain provisioning is separate; its source/build project
+is https://github.com/dyne/musl. The installed README identifies musl 1.2.5.
+
+```sh
+tools/build-host                 # populate source-cache, then build
+tools/build-host --offline       # verify all cached archives and build
+tools/check deps                 # fresh offline build and fifteen checks
+tools/check static               # last dependency build, five static/runtime checks
+tools/check all                  # fresh offline build and every delivered group
+build/host/ssh-wayremote-host    # prints compiled component versions
+```
+
+`--source-cache DIR` selects a previously populated archive cache. Every archive
+has an exact URL, version and SHA-256 in `tools/sources.json`. wlroots 0.20.3 is
+commit `4748d7d6088bf598e8f0858f128b9d2c99f3f6e0`. Pixman 0.46.4 satisfies the
+renderer-specific >=0.46.0 floor in that tag (its root Meson file has a lower
+floor). Bison 3.8.2 is a native build tool for xkbcommon; it is built privately
+because a system parser generator is not assumed.
+
+The default output is `build/`; use `--build-dir DIR` for another isolated
+configuration. Each tree contains native Bison and Wayland scanner separately
+from musl static target archives. Generated native/cross machine files record
+the exact compiler arrays and pkg-config paths. Target resolution clears ambient
+compiler and library search variables and uses only `target/{lib,share}/pkgconfig`,
+with Meson fallbacks disabled. Native Expat is used only to build the scanner.
+Native scanner invocations use its explicit private absolute path. ccache is
+enabled when available; compile databases retain the actual invocation.
+
+The wlroots configuration disables optional backends, renderers, allocators,
+session, color management, Xwayland, xcb-errors, libliftoff and examples. Headless,
+Pixman and SHM remain built in. Its Wayland backend is unconditional, so both
+Wayland server and client target archives are built even without a parent display.
+No libinput, GBM, Vulkan or GL libraries are needed.
+
+Source extraction is staged and renamed only after success, with an archive
+identity and full file-tree digest. Incomplete or locally changed extractions
+fail. Before reusing any outputs, the builder validates a versioned identity
+containing the dependency manifest, full builder recipe, cross template,
+toolchain lock and resolved build tools. An unmarked tree or legacy identity
+is rejected without adding/replacing its marker. Each configured Make/Meson
+subtree additionally requires a receipt of its exact configure command and
+configuration-file hashes. Changed, incomplete or unreceipted configurations
+fail before their outputs are reused. Receipt writes follow successful setup;
+successful Meson regeneration during compilation refreshes its receipt.
+
+Recipe or dependency changes require a fresh directory. Recovery never removes
+or resets existing output automatically: retain logs, then select an unused
+`tools/build-host --offline --build-dir DIR`. To recover the default `build/`,
+first stop any build processes you own, preserve/quarantine that entire directory
+to an unused task-owned path, and run `tools/build-host --offline` again. Leave
+the separate `source-cache/` in place. Do not copy identity/receipt files between
+trees or manually stamp legacy output. A second unchanged invocation verifies
+and reuses the admitted configurations. These guards prevent an old configured
+tree from silently standing in for new inputs. They do not promise byte-identical binaries:
+absolute build paths can appear in generated files.
+
+`tools/check deps` retains its new `build/deps-*/build.log` and artifacts. It
+rebuilds from the cached archives with deliberately poisoned ambient pkg-config
+paths, then checks target isolation, bad digests, missing offline sources,
+partial/changed extraction, foreign native libraries, disabled features,
+native scanner/musl compiler provenance, unmarked/legacy build identities,
+changed recipes/configurations, absent receipts and valid repeated reuse.
+Counts refer to these project checks;
+upstream dependency test suites are not executed. Build commands and full Meson
+logs, compile databases and generated feature header remain in each build tree.
+Generated outputs and downloaded archives stay out of Git. Remove only build
+directories you own after their evidence has been consumed.
+
+`tools/check static --build-dir DIR` selects another existing dependency tree.
+The host's `--self-test` creates a Wayland display, explicit headless backend,
+Pixman renderer, SHM allocator and fixed 1280x720 output. It commits a #204080
+scene with an embedded 8x12 pointer and maps the committed buffer, validating
+every pixel and reporting the packed RGB CRC32. Output destruction and before/
+after fd counts cover cleanup. The checker relocates only the binary into an
+otherwise empty bubblewrap namespace: no /usr, /proc, /sys, display socket,
+system keymap, theme, environment or device nodes. Private writable `/tmp` and
+`/dev/shm` are scratch storage. POSIX SHM is required by the pinned wlroots
+allocator; it supplies transient backing buffers, never runtime assets. A
+separate check deliberately omits it and requires clean failure/cleanup.
+Missing namespace capability fails the checks and is never counted as a skip.
+
+Five isolated render cycles compare 4,608,000 mapped pixels to an independent
+RGB oracle (CRC32 `07f949c8`). ELF headers must report x86-64 and contain no
+INTERP or NEEDED entry. Help/errors, component versions and asset provenance
+are checked separately. No dependency test suite is implied by these counts.
+
+`host/us.xkb` is a fully expanded US keymap generated from xkeyboard-config
+2.44 using the pinned libxkbcommon 1.8.1. `tools/keymap-source.json` records its
+source URL, archive/output hashes and component selection. Runtime compilation
+disables default include paths and environment names. `tools/embed-keymap.py`
+turns the checked-in map into a C byte array during the host build; no XKB
+installation or generator is required on the deployed host. To regenerate it,
+verify/extract that source archive into a private directory, compile
+`tools/keymap.c` with the pinned target xkbcommon library and run that helper
+against the extracted root. Preserve the resulting output hash and notices.
+The fallback pointer in `host/cursor.h` is an original geometric drawing for
+this project, independent of cursor themes.

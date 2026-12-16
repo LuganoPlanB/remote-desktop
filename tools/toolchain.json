@@ -1,0 +1,8 @@
+{
+  "root": "/opt/dyne/gcc-musl",
+  "version": "GCC 15.1.0; musl 1.2.5 (toolchain README)",
+  "tree_sha256": "48db52044040e9b8cb6cf8e67a5a8d5f90306ebe2d211abe7a7032586feeb698",
+  "method": "sorted relative UTF-8 path + NUL; L+link-target, F+SHA256(file bytes), D for directory; decimal lstat st_mode + NUL",
+  "source": "https://github.com/dyne/musl",
+  "compiler_sha256": "16c031b82577f1d370f0e605382c55b518745b08f0d9839123313f111b9a29e6"
+}

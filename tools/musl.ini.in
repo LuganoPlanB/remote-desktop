@@ -1,0 +1,19 @@
+[binaries]
+c = @CC@
+ar = '/opt/dyne/gcc-musl/bin/x86_64-linux-musl-ar'
+strip = '/opt/dyne/gcc-musl/bin/x86_64-linux-musl-strip'
+pkg-config = '/usr/bin/pkg-config'
+
+[host_machine]
+system = 'linux'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+
+[properties]
+needs_exe_wrapper = false
+pkg_config_libdir = @PKG_CONFIG_LIBDIR@
+
+[built-in options]
+c_std = 'c11'
+c_link_args = ['-static']

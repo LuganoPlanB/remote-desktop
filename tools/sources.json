@@ -1,0 +1,65 @@
+[
+  {
+    "name": "bison",
+    "version": "3.8.2",
+    "url": "https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.xz",
+    "file": "bison-3.8.2.tar.xz",
+    "sha256": "9bba0214ccf7f1079c5d59210045227bcf619519840ebfa80cd3849cff5a5bf2"
+  },
+  {
+    "name": "libffi",
+    "version": "3.4.6",
+    "url": "https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz",
+    "file": "libffi-3.4.6.tar.gz",
+    "sha256": "b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e"
+  },
+  {
+    "name": "wayland",
+    "version": "1.24.0",
+    "url": "https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.24.0/downloads/wayland-1.24.0.tar.xz",
+    "file": "wayland-1.24.0.tar.xz",
+    "sha256": "82892487a01ad67b334eca83b54317a7c86a03a89cfadacfef5211f11a5d0536"
+  },
+  {
+    "name": "wayland-protocols",
+    "version": "1.47",
+    "url": "https://deb.debian.org/debian/pool/main/w/wayland-protocols/wayland-protocols_1.47.orig.tar.xz",
+    "file": "wayland-protocols-1.47.tar.xz",
+    "sha256": "5fd4349bcbc9bab9a46f8cf77d1f434296a7a052c87440a094f63fcf62a58e20"
+  },
+  {
+    "name": "libdrm",
+    "version": "2.4.129",
+    "url": "https://dri.freedesktop.org/libdrm/libdrm-2.4.129.tar.xz",
+    "file": "libdrm-2.4.129.tar.xz",
+    "sha256": "5978183f978d697e26a50ba066174964efb0ab97caa1ecaa1b861fbe5ddf77dc"
+  },
+  {
+    "name": "libxkbcommon",
+    "version": "1.8.1",
+    "url": "https://github.com/xkbcommon/libxkbcommon/archive/refs/tags/xkbcommon-1.8.1.tar.gz",
+    "file": "libxkbcommon-1.8.1.tar.gz",
+    "sha256": "c65c668810db305c4454ba26a10b6d84a96b5469719fe3c729e1c6542b8d0d87"
+  },
+  {
+    "name": "pixman",
+    "version": "0.46.4",
+    "url": "https://cairographics.org/releases/pixman-0.46.4.tar.gz",
+    "file": "pixman-0.46.4.tar.gz",
+    "sha256": "d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c"
+  },
+  {
+    "name": "zlib",
+    "version": "1.3.1",
+    "url": "https://zlib.net/fossils/zlib-1.3.1.tar.gz",
+    "file": "zlib-1.3.1.tar.gz",
+    "sha256": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+  },
+  {
+    "name": "wlroots",
+    "version": "0.20.3",
+    "url": "https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/4748d7d6088bf598e8f0858f128b9d2c99f3f6e0/wlroots-4748d7d6088bf598e8f0858f128b9d2c99f3f6e0.tar.gz",
+    "file": "wlroots-0.20.3.tar.gz",
+    "sha256": "e0031fa0b9946f5b91d93065d56005adff0a4a8ac996b7afeb8fe1ed30a207bd"
+  }
+]

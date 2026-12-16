@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Run named checks with bounded subprocess lifetimes and retained build logs."""
+import argparse
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def bounded(args, env, timeout, output=None):
+    # This process owns a newly created session/group, including build children.
+    process = subprocess.Popen(args, cwd=ROOT, env=env, stdout=output,
+                               stderr=subprocess.STDOUT if output else None,
+                               start_new_session=True)
+    try:
+        return process.wait(timeout=timeout)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        print('FAIL check interrupted or timed out; owned build group stopped', file=sys.stderr)
+        return 124
+
+
+def deps():
+    (ROOT / 'build').mkdir(exist_ok=True)
+    build = Path(tempfile.mkdtemp(prefix='deps-', dir=ROOT / 'build'))
+    log = build / 'build.log'
+    print('deps fresh offline build:', build, flush=True)
+    # Poison ambient native search paths; the builder must clear them.
+    env = dict(os.environ, PKG_CONFIG_PATH='/usr/lib/x86_64-linux-gnu/pkgconfig')
+    with log.open('wb') as output:
+        result = bounded([ROOT / 'tools/build-host', '--offline', '--build-dir', build],
+                         env, 1200, output)
+    if result:
+        print(f'FAIL fresh build exit={result}; full log: {log}', file=sys.stderr)
+        return result
+    (ROOT / 'build/last-deps.txt').write_text(str(build) + '\n')
+    return bounded([sys.executable, ROOT / 'tests/deps.py'],
+                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
+
+
+def static(build=None):
+    if build is None:
+        selection = ROOT / 'build/last-deps.txt'
+        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+    log = build / 'static-build.log'
+    with log.open('wb') as output:
+        result = bounded(['meson', 'compile', '-C', build / 'host'], os.environ.copy(), 120, output)
+    if result:
+        print(f'FAIL static build exit={result}; full log: {log}', file=sys.stderr)
+        return result
+    return bounded([sys.executable, ROOT / 'tests/static.py'],
+                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
+
+
+def all_checks():
+    result = deps()
+    return result if result else static()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('group', choices=['deps', 'static', 'all'])
+    parser.add_argument('--build-dir', type=Path, help='existing dependency build for static checks')
+    args = parser.parse_args()
+    if args.build_dir and args.group != 'static':
+        parser.error('--build-dir applies only to static')
+    return {'deps': deps, 'static': lambda: static(args.build_dir.resolve() if args.build_dir else None),
+            'all': all_checks}[args.group]()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,8 @@
+{
+  "url": "https://www.x.org/releases/individual/data/xkeyboard-config/xkeyboard-config-2.44.tar.xz",
+  "archive_sha256": "54d2c33eeebb031d48fa590c543e54c9bcbd0f00386ebc6489b2f47a0da4342a",
+  "configuration": "evdev+aliases(qwerty); types complete; compat complete; symbols pc+us+inet(evdev)",
+  "generator": "tools/keymap.c linked statically against pinned libxkbcommon 1.8.1",
+  "output": "host/us.xkb",
+  "output_sha256": "37a3310f42bb5dec063de103d9ed2de334aedd555a44fc45763abe84f575d72e"
+}

@@ -1,0 +1,48 @@
+# Source origins and notices
+
+The planned client that reuses the reference decoder will be GPL-3.0-or-later.
+The host's own source license is unspecified pending owner selection; the GPL
+texts here apply to the components identified below. No reference implementation
+code has been imported at this stage. Dependency sources are
+unmodified and pinned by URL and SHA-256 in `tools/sources.json`; the same
+archives populate the offline source cache. Redistributors should retain this
+directory and make the matching source archives available with their build.
+
+| Component | Use | Terms / local notice |
+| --- | --- | --- |
+| wlroots 0.20.3 | static target | MIT, wlroots-LICENSE |
+| Wayland 1.24.0 | static client/server and native scanner | MIT, wayland-COPYING |
+| wayland-protocols 1.47 | XML protocol source | MIT, wayland-protocols-COPYING |
+| libdrm 2.4.129 | static target / DRM definitions | per-file permissive notices, libdrm-file-notices.txt |
+| libxkbcommon 1.8.1 | static target | MIT and component terms, libxkbcommon-LICENSE |
+| Pixman 0.46.4 | static target | MIT and component terms, pixman-COPYING |
+| libffi 3.4.6 | static Wayland dependency | MIT, libffi-LICENSE; build tooling libffi-LICENSE-BUILDTOOLS |
+| zlib 1.3.1 | static target | zlib license, zlib-LICENSE and zlib-README |
+| Bison 3.8.2 | native build tool only | GPL v3+, bison-COPYING; generated parsers carry upstream skeleton exception notices |
+| musl 1.2.5 | toolchain target runtime | MIT and component terms, musl-COPYRIGHT |
+| GCC 15.1.0 libgcc | toolchain target runtime | GPL v3 with Runtime Library Exception, GPL-3 and GCC-COPYING.RUNTIME |
+| xkeyboard-config 2.44 | source of compiled-in US keymap | component terms, xkeyboard-config-COPYING; source/output hashes in tools/keymap-source.json |
+
+libdrm has no root COPYING file. `libdrm-file-notices.txt` preserves its unique
+leading C/header notices, with paths, including header definitions for optional
+components. Complete per-file terms and parser exceptions remain in the pinned
+source archives. Build-native tools are not shipped inside the target executable.
+
+The expanded keymap preserves xkeyboard-config semantics without runtime
+includes. `host/cursor.h` is an original geometric arrow drawn for this project,
+with no external image or theme source. The host license remains unspecified
+as stated above; dependency notices do not select a license for new host code.
+
+Additional runtime notice sources:
+
+- musl: https://musl.libc.org/releases/musl-1.2.5.tar.gz,
+  SHA-256 `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`,
+  `musl-1.2.5/COPYRIGHT` (full source available from this archive).
+- GCC: https://gcc.gnu.org/pub/gcc/releases/gcc-15.1.0/gcc-15.1.0.tar.xz;
+  notice copied from
+  https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-15.1.0/COPYING.RUNTIME,
+  SHA-256 `9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74`.
+
+The private native scanner also links the build machine's Expat; its binary is
+a build tool, outside the distributed static host. Preserve the build machine
+package's notice if separately distributing that tool.
