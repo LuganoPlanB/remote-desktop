@@ -21,6 +21,8 @@
 #include "cursor.h"
 #include "us-keymap.h"
 #include "desktop.h"
+#include "owner.h"
+#include "relay.h"
 
 enum { WIDTH = 1280, HEIGHT = 720 };
 
@@ -200,15 +202,20 @@ cleanup:
 }
 
 int main(int argc, char **argv) {
+    if (argc == 1) { char *command[] = {"connect", NULL}; return relay_main(1, command); }
+    if (argc >= 2 && (!strcmp(argv[1], "attach") || !strcmp(argv[1], "connect") || !strcmp(argv[1], "exec") || !strcmp(argv[1], "stop")))
+        return relay_main(argc - 1, argv + 1);
+    if (argc >= 2 && (!strcmp(argv[1], "start") || !strcmp(argv[1], "status")))
+        return owner_main(argc - 1, argv + 1);
     if (argc >= 2 && strcmp(argv[1], "--desktop") == 0)
         return desktop_main(argc - 2, argv + 2);
     if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--version") != 0 &&
             strcmp(argv[1], "--self-test") != 0 && strcmp(argv[1], "--help") != 0))) {
-        fprintf(stderr, "usage: ssh-wayremote-host [--version|--self-test|--help|--desktop [OPTIONS]]\n");
+        fprintf(stderr, "usage: ssh-wayremote-host [connect|start [-- PROGRAM ARG...]|attach|status|exec -- PROGRAM ARG...|stop|--version|--self-test|--help|--desktop [OPTIONS]]\n");
         return 2;
     }
     if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-        puts("usage: ssh-wayremote-host [--version|--self-test|--help|--desktop [OPTIONS]]");
+        puts("usage: ssh-wayremote-host [connect|start [-- PROGRAM ARG...]|attach|status|exec -- PROGRAM ARG...|stop|--version|--self-test|--help|--desktop [OPTIONS]]");
         return 0;
     }
     printf("ssh-wayremote-host wlroots=%s wayland=%s pixman=%s zlib=%s xkbcommon=%s\n",

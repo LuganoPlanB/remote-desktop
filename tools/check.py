@@ -75,7 +75,13 @@ def all_checks():
         result = static()
     if not result:
         result = scene()
-    return result if result else windows()
+    if not result:
+        result = windows()
+    if not result:
+        result = owner()
+    if not result:
+        result = relay()
+    return result if result else signals()
 
 
 def scene(build=None):
@@ -102,15 +108,42 @@ def windows(build=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'all'])
-    parser.add_argument('--build-dir', type=Path, help='existing dependency build for static/scene/windows checks')
+    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'all'])
+    parser.add_argument('--build-dir', type=Path, help='existing dependency build for static/scene/windows/owner/relay/signals checks')
     args = parser.parse_args()
-    if args.build_dir and args.group not in ('static', 'scene', 'windows'):
-        parser.error('--build-dir applies only to static, scene or windows')
+    if args.build_dir and args.group not in ('static', 'scene', 'windows', 'owner', 'relay', 'signals'):
+        parser.error('--build-dir applies only to static, scene, windows, owner, relay or signals')
     return {'deps': deps, 'static': lambda: static(args.build_dir.resolve() if args.build_dir else None),
             'scene': lambda: scene(args.build_dir.resolve() if args.build_dir else None),
             'windows': lambda: windows(args.build_dir.resolve() if args.build_dir else None),
+            'owner': lambda: owner(args.build_dir.resolve() if args.build_dir else None),
+            'relay': lambda: relay(args.build_dir.resolve() if args.build_dir else None),
+            'signals': lambda: signals(args.build_dir.resolve() if args.build_dir else None),
             'all': all_checks}[args.group]()
+
+
+def owner(build=None, group='owner'):
+    if build is None:
+        selection = ROOT / 'build/last-deps.txt'
+        build = Path(selection.read_text().strip()) if selection.exists() else ROOT / 'build'
+    result = build_host(build, group + '-build.log')
+    if result:
+        return result
+    return bounded(['bwrap', '--unshare-user', '--unshare-ipc', '--unshare-net', '--unshare-uts',
+                    '--unshare-pid', '--die-with-parent', '--new-session',
+                    '--ro-bind', '/', '/', '--bind', str(build), str(build),
+                    '--tmpfs', '/tmp', '--dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc',
+                    '--', sys.executable, ROOT / ('tests/' + group + '.py')],
+                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build),
+                        SSH_WAYREMOTE_TEST_PARENT_PID_NS=os.readlink('/proc/self/ns/pid')), 120)
+
+
+def relay(build=None):
+    return owner(build, 'relay')
+
+
+def signals(build=None):
+    return owner(build, 'signals')
 
 
 if __name__ == '__main__':

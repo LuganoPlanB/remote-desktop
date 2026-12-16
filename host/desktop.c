@@ -62,7 +62,8 @@ struct desktop {
     struct wl_listener new_output, frame, output_destroy, commit, new_toplevel, new_popup;
     struct wl_event_source *sigint, *sigterm, *unplug;
     unsigned maps, unmaps, destroys, commits, callbacks, outputs_destroyed;
-    bool ready, failed, locked, listeners;
+    bool ready, failed, locked, listeners, stopping;
+    const struct desktop_hooks *hooks;
     const char *snapshots;
 };
 struct window {
@@ -339,6 +340,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
     desktop->callbacks++;
     if (!desktop->ready && desktop->commits && !desktop->failed && !desktop->initial_pending) {
         desktop->ready = true;
+        if (desktop->hooks) desktop->hooks->ready(desktop->hooks->data);
         printf("READY wayland=wayremote-0 size=1280x720 scale=1 outputs=1 pid=%ld\n", (long)getpid());
     }
 }
@@ -390,10 +392,15 @@ fail:
     wl_display_terminate(desktop->display);
 }
 static int stop_signal(int signal_number, void *data) {
-    (void)signal_number;
     struct desktop *desktop = data;
-    wl_display_terminate(desktop->display);
+    desktop_shutdown(desktop, 128 + signal_number);
     return 0;
+}
+void desktop_shutdown(struct desktop *desktop, int reason) {
+    if (desktop->stopping) return;
+    desktop->stopping = true;
+    printf("SHUTDOWN reason=%d\n", reason);
+    wl_display_terminate(desktop->display);
 }
 static int unplug_signal(int signal_number, void *data) {
     (void)signal_number;
@@ -408,6 +415,7 @@ static int count_fds(void) {
 }
 static void initial_exec_result(void *data, pid_t pid, int error) {
     struct desktop *desktop = data;
+    if (desktop->hooks && desktop->hooks->exec_result) desktop->hooks->exec_result(desktop->hooks->data, pid, error);
     if (desktop->initial_pending && desktop->initial_pid == pid) {
         desktop->initial_pending = false;
         if (error) { desktop->failed = true; wl_display_terminate(desktop->display); }
@@ -461,9 +469,9 @@ static int control_ready(int fd, uint32_t mask, void *data) {
     }
     return 0;
 }
-int desktop_main(int argc, char **argv) {
+int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     int baseline_fds = count_fds();
-    struct desktop desktop = {.control_fd = -1};
+    struct desktop desktop = {.control_fd = -1, .hooks = hooks};
     wl_list_init(&desktop.windows);
     char **startup = NULL;
     bool inject_failure = false;
@@ -496,6 +504,7 @@ int desktop_main(int argc, char **argv) {
     desktop.display = wl_display_create();
     if (!desktop.display) goto cleanup;
     struct wl_event_loop *loop = wl_display_get_event_loop(desktop.display);
+    if (hooks && !hooks->setup(&desktop, desktop.display, hooks->data)) goto cleanup;
     if (desktop.control_fd >= 0) {
         int flags = fcntl(desktop.control_fd, F_GETFL);
         if (flags < 0 || fcntl(desktop.control_fd, F_SETFL, flags | O_NONBLOCK) < 0) goto cleanup;
@@ -529,7 +538,7 @@ int desktop_main(int argc, char **argv) {
     if (!keymap_ok) goto cleanup;
     wlr_seat_set_keyboard(desktop.seat, &desktop.keyboard);
     wlr_seat_set_capabilities(desktop.seat, WL_SEAT_CAPABILITY_KEYBOARD | WL_SEAT_CAPABILITY_POINTER);
-    if (!apps_init(&desktop.apps, loop, runtime)) goto cleanup;
+    if (!apps_init(&desktop.apps, loop, runtime, hooks != NULL)) goto cleanup;
     desktop.apps_ready = true;
     desktop.apps.exec_result = initial_exec_result; desktop.apps.result_data = &desktop;
     const float color[4] = {32.0f / 255, 64.0f / 255, 128.0f / 255, 1};
@@ -557,8 +566,9 @@ int desktop_main(int argc, char **argv) {
     }
     wl_display_run(desktop.display);
 cleanup:
+    if (hooks) hooks->finish(hooks->data);
     if (desktop.display) wl_display_destroy_clients(desktop.display);
-    if (desktop.apps_ready) apps_finish(&desktop.apps);
+    if (desktop.apps_ready && !apps_finish(&desktop.apps)) desktop.failed = true;
     if (desktop.keyboard_ready) wlr_keyboard_finish(&desktop.keyboard);
     if (desktop.control) wl_event_source_remove(desktop.control);
     if (desktop.control_fd >= 0) close(desktop.control_fd);
@@ -582,3 +592,4 @@ cleanup:
         desktop.callbacks, desktop.outputs_destroyed, baseline_fds, remaining_fds);
     return desktop.ready && !desktop.failed && baseline_fds == remaining_fds ? 0 : 1;
 }
+int desktop_main(int argc, char **argv) { return desktop_run(argc, argv, NULL); }

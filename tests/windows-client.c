@@ -22,7 +22,7 @@ struct client {
     FILE *log;
     int width, height, color;
     bool done, popup_requested, configured;
-    unsigned buttons;
+    unsigned buttons, counter;
 };
 static void paint(struct client *client, struct wl_surface *surface, int width, int height, bool popup) {
     char name[] = "/tmp/window-buffer-XXXXXX";
@@ -61,6 +61,10 @@ static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t se
 static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
     (void)keyboard; (void)serial; (void)time;
     fprintf(((struct client *)data)->log, "KEY %u %u\n", key, state);
+    if (state && key == 30) {
+        struct client *client = data;
+        fprintf(client->log, "COUNTER %u pid=%ld\n", ++client->counter, (long)getpid());
+    }
 }
 static void modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
     (void)data; (void)keyboard; (void)serial; (void)depressed; (void)latched; (void)locked; (void)group;
