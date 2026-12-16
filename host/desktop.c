@@ -382,14 +382,22 @@ static void popup_destroy(struct wl_listener *listener, void *data) {
     struct popup *popup = wl_container_of(listener, popup, destroy);
     wl_list_remove(&popup->commit.link); wl_list_remove(&popup->destroy.link); free(popup);
 }
+struct wlr_scene_tree *desktop_popup_parent(struct wlr_surface *surface) {
+    /* A popup may be announced before it has a parent. Only XDG parents
+     * with a scene tree can host a popup on this desktop. */
+    if (!surface) return NULL;
+    struct wlr_xdg_surface *parent = wlr_xdg_surface_try_from_wlr_surface(surface);
+    return parent ? parent->data : NULL;
+}
 static void new_popup(struct wl_listener *listener, void *data) {
     struct desktop *desktop = wl_container_of(listener, desktop, new_popup);
     struct wlr_xdg_popup *xdg = data;
-    struct wlr_xdg_surface *parent = wlr_xdg_surface_try_from_wlr_surface(xdg->parent);
+    struct wlr_scene_tree *parent = desktop_popup_parent(xdg->parent);
+    if (!parent) return;
     struct popup *popup = calloc(1, sizeof(*popup));
-    if (!popup || !parent || !parent->data) { free(popup); desktop->failed = true; wl_display_terminate(desktop->display); return; }
+    if (!popup) { desktop->failed = true; wl_display_terminate(desktop->display); return; }
     popup->xdg = xdg;
-    xdg->base->data = wlr_scene_xdg_surface_create(parent->data, xdg->base);
+    xdg->base->data = wlr_scene_xdg_surface_create(parent, xdg->base);
     if (!xdg->base->data) { free(popup); desktop->failed = true; wl_display_terminate(desktop->display); return; }
     popup->commit.notify = popup_commit; wl_signal_add(&xdg->base->surface->events.commit, &popup->commit);
     popup->destroy.notify = popup_destroy; wl_signal_add(&xdg->events.destroy, &popup->destroy);

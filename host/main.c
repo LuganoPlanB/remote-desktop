@@ -13,6 +13,7 @@
 #include <wlr/render/pixman.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/version.h>
@@ -130,6 +131,8 @@ static int self_test(void) {
     int baseline = fd_count();
     int result = 1;
     bool keymap_ok = check_keymap();
+    struct wlr_surface roleless = {0};
+    bool popup_parent_ok = !desktop_popup_parent(NULL) && !desktop_popup_parent(&roleless);
     bool output_configured = false;
     struct wl_display *display = NULL;
     struct wlr_backend *backend = NULL;
@@ -139,7 +142,7 @@ static int self_test(void) {
     struct observation observation = {0};
     struct wlr_output_state state;
     wlr_output_state_init(&state);
-    if (!keymap_ok) goto cleanup;
+    if (!keymap_ok || !popup_parent_ok) goto cleanup;
     display = wl_display_create();
     if (!display) goto cleanup;
     backend = wlr_headless_backend_create(wl_display_get_event_loop(display));
@@ -193,11 +196,12 @@ cleanup:
     int remaining = fd_count();
     if (remaining != baseline || observation.output_destroyed != 1) result = 1;
     printf("self-test result=%s size=%dx%d frames=%u pixels=%u mismatches=%u "
-        "keymap=%s cursor=builtin output=%s destroyed=%u fds_before=%d fds_after=%d rgb_crc32=%08lx\n",
+        "keymap=%s cursor=builtin output=%s destroyed=%u fds_before=%d fds_after=%d rgb_crc32=%08lx "
+        "popup_parent=%s\n",
         result == 0 ? "PASS" : "FAIL", WIDTH, HEIGHT, observation.frames,
         observation.pixels, observation.mismatches, keymap_ok ? "us" : "FAIL",
         output_configured ? "headless-pixman-shm" : "FAIL", observation.output_destroyed,
-        baseline, remaining, (unsigned long)observation.rgb_crc);
+        baseline, remaining, (unsigned long)observation.rgb_crc, popup_parent_ok ? "PASS" : "FAIL");
     return result;
 }
 

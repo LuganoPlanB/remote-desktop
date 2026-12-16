@@ -68,6 +68,7 @@ class StaticHost(unittest.TestCase):
                     self.assertIn('keymap=us cursor=builtin output=headless-pixman-shm destroyed=1', result.stdout)
                     self.assertIn('fds_before=3 fds_after=3', result.stdout)
                     self.assertIn('rgb_crc32=' + crc, result.stdout)
+                    self.assertIn('popup_parent=PASS', result.stdout)
             print('runtime observations: 5 cycles; 4608000 mapped pixels; CRC32=' + crc,
                   flush=True)
 

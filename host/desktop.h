@@ -5,6 +5,9 @@
 #include <sys/types.h>
 struct desktop;
 struct capture;
+struct wlr_surface;
+struct wlr_scene_tree;
+struct wlr_scene_tree *desktop_popup_parent(struct wlr_surface *surface);
 const struct capture *desktop_snapshot(struct desktop *desktop);
 unsigned desktop_callbacks(struct desktop *desktop);
 struct wl_display;
