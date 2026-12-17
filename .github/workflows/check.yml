@@ -65,8 +65,8 @@ jobs:
             build-essential python3 meson ninja-build cmake pkg-config ccache m4 \
             libexpat1-dev zlib1g-dev libx11-dev libxext-dev libxrandr-dev \
             libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev \
-            libxtst-dev xvfb xwayland x11-xkb-utils xkb-data openssh-server openssh-client bubblewrap foot \
-            fontconfig fonts-dejavu-core
+            libxtst-dev xvfb xwayland x11-xkb-utils xkb-data libegl1 libegl-mesa0 \
+            openssh-server openssh-client bubblewrap foot fontconfig fonts-dejavu-core
           # Ubuntu 24.04 requires an application profile for user namespaces.
           # Scope it to the distro's Bubblewrap on this ephemeral runner.
           if ! bwrap --unshare-all --ro-bind / / -- true; then
