@@ -58,9 +58,12 @@ class Capture(unittest.TestCase):
         self.assertEqual(before,oracle(font))
         generations=re.findall(r'SNAPSHOT generation=(\d+)',self.read_log())
         self.assertEqual(generations[-1],generations[-2])
+        # The number of initial commits varies with compositor scheduling.
+        # Only a successful readback writes a new frame after this failure.
+        initial_frames = set(self.snapshots.glob('*.ppm'))
         self.command('read-fail')
         self.wait_for(lambda:'CAPTURE readback failed' in self.read_log())
-        self.wait_for(lambda:len(list(self.snapshots.glob('*.ppm')))>=3)
+        self.wait_for(lambda: set(self.snapshots.glob('*.ppm')) - initial_frames)
         self.command('snapshot')
         self.assertEqual((self.snapshots/'current.rgb').read_bytes(),before)
         self.assertGreater(int(re.findall(r'SNAPSHOT generation=(\d+)',self.read_log())[-1]),int(generations[-1]))
