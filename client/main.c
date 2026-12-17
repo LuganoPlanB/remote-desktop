@@ -19,12 +19,11 @@ static volatile sig_atomic_t interrupted;
 static bool remote_viewer;
 static void interrupt(int n) { (void)n; interrupted=1; }
 static void shield_transport(void) {
-    if(remote_viewer) {
-        /* Retain the controlling terminal for OpenSSH trust/authentication.
-         * Only the viewer handles foreground-group SIGINT and sends QUIT. */
-        sigset_t blocked;sigemptyset(&blocked);sigaddset(&blocked,SIGINT);
-        if(sigprocmask(SIG_BLOCK,&blocked,NULL)) _exit(1);
-    } else {setpgid(0,0);signal(SIGINT,SIG_IGN);}
+    /* Keep OpenSSH in the foreground for terminal prompts. OpenSSH 9.6
+     * unblocks SIGINT in its event loop but honors inherited SIG_IGN.
+     * The viewer handles the interrupt and waits for quit confirmation. */
+    if (!remote_viewer) setpgid(0,0);
+    if (signal(SIGINT,SIG_IGN)==SIG_ERR) _exit(1);
 }
 struct channel { unsigned char instance[16],lease[16],queue[65536]; size_t used; bool failed; };
 static void record(struct channel *c,unsigned type,const void *bytes,size_t size) {
