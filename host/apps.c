@@ -47,6 +47,7 @@ static void collect_children(struct app_manager *manager) {
         char *end; errno = 0; long number = strtol(cursor, &end, 10);
         if (errno || end == cursor || number <= 0 || number > INT32_MAX) { manager->tracking_failed = true; return; }
         cursor = end;
+        if (manager->external_child && number == *manager->external_child) continue;
         bool known = false; unsigned count = 0;
         struct managed_app *app;
         wl_list_for_each(app, &manager->children, link) {
@@ -162,21 +163,25 @@ int apps_spawn(struct app_manager *manager, char *const argv[], pid_t *pid) {
     int pipe_fds[2];
     if (pipe2(pipe_fds, O_CLOEXEC | O_NONBLOCK) != 0) { int error = errno; free(app); return error; }
     size_t variables=0; while (environ[variables]) variables++;
-    char **environment=calloc(variables+3,sizeof(char *));
-    char *runtime=NULL;
+    char **environment=calloc(variables+4,sizeof(char *));
+    char *runtime=NULL, *xdisplay=NULL;
     if (!environment || asprintf(&runtime,"XDG_RUNTIME_DIR=%s",manager->runtime)<0) {
         free(environment);free(app);close(pipe_fds[0]);close(pipe_fds[1]);return ENOMEM;
+    }
+    if (manager->xdisplay && asprintf(&xdisplay,"DISPLAY=%s",manager->xdisplay)<0) {
+        free(runtime);free(environment);free(app);close(pipe_fds[0]);close(pipe_fds[1]);return ENOMEM;
     }
     size_t used=0;
     for (size_t i=0;i<variables;i++) if (strncmp(environ[i],"XDG_RUNTIME_DIR=",16) &&
         strncmp(environ[i],"WAYLAND_DISPLAY=",16) && strncmp(environ[i],"WAYLAND_SOCKET=",15) &&
-        strncmp(environ[i],"DISPLAY=",8)) environment[used++]=environ[i];
+        strncmp(environ[i],"DISPLAY=",8) && strncmp(environ[i],"XAUTHORITY=",11)) environment[used++]=environ[i];
     environment[used++]=runtime;environment[used++]="WAYLAND_DISPLAY=wayremote-0";
+    if (xdisplay) environment[used++]=xdisplay;
     int resolve_error=ENOMEM; char **programs=executable_paths(argv[0],&resolve_error);
     pid_t child = fork();
     if (child < 0) {
         int error = errno; close(pipe_fds[0]); close(pipe_fds[1]); free(app);
-        paths_free(programs);free(runtime);free(environment);return error;
+        paths_free(programs);free(xdisplay);free(runtime);free(environment);return error;
     }
     if (child == 0) {
         if (pipe_fds[1] != 3 && dup3(pipe_fds[1], 3, O_CLOEXEC) < 0) child_error_to(pipe_fds[1], errno, 1);
@@ -206,7 +211,7 @@ int apps_spawn(struct app_manager *manager, char *const argv[], pid_t *pid) {
         }
         child_error(exec_error);
     }
-    paths_free(programs);free(runtime);free(environment);
+    paths_free(programs);free(xdisplay);free(runtime);free(environment);
     close(pipe_fds[1]);
     app->manager = manager; app->pid = child; app->status_fd = pipe_fds[0];
     app->status_source = wl_event_loop_add_fd(manager->loop, pipe_fds[0], WL_EVENT_READABLE, exec_status, app);

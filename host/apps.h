@@ -10,6 +10,8 @@ struct app_manager {
     struct wl_event_source *sigchld;
     int children_fd;
     const char *runtime;
+    const pid_t *external_child; /* wlroots owns its intermediate child */
+    const char *xdisplay; /* owned by the desktop Xwayland instance */
     unsigned launched, reaped, exec_errors, adopted;
     bool tracking_failed;
     void (*exec_result)(void *data, pid_t pid, int error);

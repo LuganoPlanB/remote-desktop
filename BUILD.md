@@ -50,6 +50,7 @@ tools/check deps                 # fresh offline build and sixteen checks
 tools/check static               # last dependency build, five static/runtime checks
 tools/check scene                # real wl_shm/xdg-shell clients, six integration checks
 tools/check windows              # application lifecycle, three integration checks
+tools/check xwayland             # real X11/Wayland, fallback and session lifecycle
 tools/check all                  # fresh offline build and every delivered group
 build/host/ssh-wayremote-host    # prints compiled component versions
 ```
@@ -71,10 +72,17 @@ Native scanner invocations use its explicit private absolute path. ccache is
 enabled when available; compile databases retain the actual invocation.
 
 The wlroots configuration disables optional backends, renderers, allocators,
-session, color management, Xwayland, xcb-errors, libliftoff and examples. Headless,
+session, color management, xcb-errors, libliftoff and examples. Headless,
 Pixman and SHM remain built in. Its Wayland backend is unconditional, so both
 Wayland server and client target archives are built even without a parent display.
-No libinput, GBM, Vulkan or GL libraries are needed.
+No libinput, GBM, Vulkan or GL libraries are needed. Xwayland support is enabled
+with pinned static Xau, XCB and xcb-util-wm archives; xorgproto and xcb-proto
+provide build definitions. The generated xwayland.pc describes the listenfd
+runtime contract (Xwayland >=21.1), without linking or bundling a server.
+The xwayland check requires system Xwayland and libX11 development files.
+For an extracted runtime, set SSH_WAYREMOTE_X11_RUNTIME to its usr directory.
+It executes under a private PID namespace and private /tmp, including real
+X11 input, mixed focus, move/resize, popups, reconnect and clean shutdown.
 
 Source extraction is staged and renamed only after success, with an archive
 identity and full file-tree digest. Incomplete or locally changed extractions

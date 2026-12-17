@@ -33,7 +33,8 @@ def audit(prefix):
         raise ValueError('shared object in target prefix')
     env = isolated_env(prefix)
     packages = ['wayland-server', 'wayland-client', 'libffi', 'libdrm',
-                'xkbcommon', 'pixman-1', 'zlib', 'wlroots-0.20']
+                'xkbcommon', 'pixman-1', 'zlib', 'wlroots-0.20', 'xcb', 'xau',
+                'xcb-composite', 'xcb-res', 'xcb-xfixes', 'xcb-ewmh', 'xcb-icccm']
     for package in packages:
         flags = subprocess.check_output(['pkg-config', '--static', '--libs', package],
                                         env=env, text=True)
@@ -191,9 +192,11 @@ class Dependencies(unittest.TestCase):
         options = {row['name']: row['value'] for row in rows}
         for name in ['backends', 'renderers', 'allocators']:
             self.assertEqual(options[name], [])
-        for name in ['session', 'color-management', 'xwayland', 'xcb-errors', 'libliftoff']:
+        for name in ['session', 'color-management', 'xcb-errors', 'libliftoff']:
             self.assertEqual(options[name], 'disabled')
+        self.assertEqual(options['xwayland'], 'enabled')
         config = (BUILD / 'wlroots/include/wlr/config.h').read_text()
+        self.assertIn('#define WLR_HAS_XWAYLAND 1', config)
         self.assertNotIn('#define WLR_HAS_DRM_BACKEND 1', config)
         self.assertFalse(options['examples'])
         archive = subprocess.check_output(['nm', str(BUILD / 'target/lib/libwlroots-0.20.a')],

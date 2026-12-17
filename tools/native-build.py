@@ -155,7 +155,7 @@ def main():
     admit_build(build, inputs)
     src = sources(args.source_cache.resolve(), build / 'sources', args.offline)
     if args.verify_sources:
-        print('PASS source digests: 9')
+        print(f'PASS source digests: {len(src)}')
         return
     if hashlib.sha256(COMPILER.read_bytes()).hexdigest() != COMPILER_SHA:
         raise RuntimeError('pinned musl GCC 15.1.0 compiler digest mismatch')
@@ -248,8 +248,36 @@ def main():
         record_configuration(zlib_command, zlib, ['Makefile'])
     run(['make', '-j' + jobs], zlib, env)
     run(['make', 'install'], zlib, env)
+    # Xwayland is a host runtime executable, never linked or bundled. These
+    # pinned libraries provide only wlroots' static X11 window manager.
+    def autotools(name, options=()):
+        out = build / (name + '-target')
+        command = [src[name] / 'configure', '--host=x86_64-linux-musl',
+                   '--prefix=' + str(prefix), '--libdir=' + str(prefix / 'lib'),
+                   '--disable-shared', '--enable-static', *options]
+        if not reuse_configuration(command, out, make_config):
+            out.mkdir(exist_ok=True)
+            run(command, out, dict(env, CC=shlex.join(cc), LDFLAGS='-static'))
+            record_configuration(command, out, make_config)
+        run(['make', '-j' + jobs], out, env)
+        run(['make', 'install'], out, env)
+    autotools('xorgproto')
+    autotools('xau')
+    autotools('xcb-proto')
+    autotools('xcb', ['--disable-doxygen-doc', '--disable-devel-docs',
+                     '--without-doxygen', '--disable-screensaver', '--disable-xinput',
+                     '--enable-composite', '--enable-res', '--disable-xdmcp'])
+    autotools('xcb-util-wm')
+    # wlroots consumes Xwayland build metadata for flags and the runtime name.
+    # Declare the modern listenfd interface, without requiring a build-host
+    # executable or allowing native X libraries into the target prefix.
+    (prefix / 'lib/pkgconfig/xwayland.pc').write_text(
+        'prefix=' + str(prefix) + '\n'
+        'xwayland=Xwayland\nhave_listenfd=true\n'
+        'Name: Xwayland runtime contract\nDescription: Optional system Xwayland\n'
+        'Version: 21.1.0\n')
     meson('wlroots', src['wlroots'], ['-Dbackends=[]', '-Drenderers=[]', '-Dallocators=[]',
-          '-Dsession=disabled', '-Dcolor-management=disabled', '-Dxwayland=disabled',
+          '-Dsession=disabled', '-Dcolor-management=disabled', '-Dxwayland=enabled',
           '-Dxcb-errors=disabled', '-Dlibliftoff=disabled', '-Dexamples=false'])
     meson('host', ROOT)
     notices = build / 'notices'
