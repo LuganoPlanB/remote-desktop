@@ -157,6 +157,7 @@ SetEnv LANG=C.UTF-8
         self.assertEqual(list(self.directory.glob('.upload.*')),[])
 
     def test_remote_viewer_detach_quit_signal_and_loss(self):
+        from input import X11
         from viewer import Viewer
         ready,writer=os.pipe();xlog=(self.root/'xvfb.log').open('wb')
         xvfb=subprocess.Popen(['Xvfb','-displayfd',str(writer),'-screen','0','1280x720x24','-nolisten','tcp'],pass_fds=(writer,),stdout=xlog,stderr=xlog)
@@ -168,20 +169,22 @@ SetEnv LANG=C.UTF-8
         self.env=dict(os.environ,DISPLAY=':'+os.read(ready,30).decode().strip(),SDL_VIDEODRIVER='x11');os.close(ready)
         result=self.cli('start','fixture','--','/bin/sleep','600');self.assertEqual(result.returncode,0,result.stderr)
         identity=result.stdout.split(b'instance=')[1]
-        def window():
-            x=ctypes.CDLL('libX11.so.6');x.XOpenDisplay.argtypes=[ctypes.c_char_p];x.XOpenDisplay.restype=ctypes.c_void_p
-            display=x.XOpenDisplay(self.env['DISPLAY'].encode())
-            if not display:return False
-            x.XDefaultRootWindow.argtypes=[ctypes.c_void_p];x.XDefaultRootWindow.restype=ctypes.c_ulong
-            x.XQueryTree.argtypes=[ctypes.c_void_p,ctypes.c_ulong,ctypes.POINTER(ctypes.c_ulong),ctypes.POINTER(ctypes.c_ulong),ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)),ctypes.POINTER(ctypes.c_uint)]
-            root=ctypes.c_ulong();parent=ctypes.c_ulong();children=ctypes.POINTER(ctypes.c_ulong)();count=ctypes.c_uint()
-            x.XQueryTree(display,x.XDefaultRootWindow(display),ctypes.byref(root),ctypes.byref(parent),ctypes.byref(children),ctypes.byref(count))
-            x.XFree.argtypes=[ctypes.c_void_p];x.XCloseDisplay.argtypes=[ctypes.c_void_p]
-            found=bool(count.value);x.XFree(children);x.XCloseDisplay(display);return found
         def begin(default=False):
             args=['fixture','--','/bin/sleep','600'] if default else ['attach','fixture']
             child=subprocess.Popen([CLIENT,'--ssh-config',self.config,*args],env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
-            self.children.append(child);self.wait(window)
+            self.children.append(child)
+            # SDL creates helper windows before the viewer can accept input.
+            # Wait for the mapped viewer and its first desktop pixel.
+            display=X11(self.env['DISPLAY'])
+            try:
+                # Read the Xvfb root while SDL replaces its startup window.
+                display.window=display.root
+                self.wait(lambda:display.image(1,1)==bytes.fromhex('204080'))
+                display.window=0
+                self.wait(display.find)
+                display.focus(display.window)
+            finally:
+                display.close()
             self.assertIn(b'attached instance=',run(HOST,'status').stdout)
             return child
         child=begin()
