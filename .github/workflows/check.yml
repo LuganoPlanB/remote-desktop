@@ -1,24 +1,125 @@
-name: Full offline acceptance
-on: [workflow_dispatch]
+name: Test and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: wayremote-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  acceptance:
-    # Runner image supplies the pinned /opt/dyne toolchain, namespace capability,
-    # development tools and verified source-cache described in BUILD.md.
-    runs-on: [self-hosted, Linux, X64, ssh-wayremote]
+  test:
+    runs-on: ubuntu-24.04
     timeout-minutes: 70
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Clean-source full gate
-        run: python3 tools/check-clean.py --work-dir "$RUNNER_TEMP/ssh-wayremote-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --source-cache /opt/ssh-wayremote-source-cache
-      - uses: actions/upload-artifact@v4
-        if: always()
+
+      - name: Find the latest reachable release
+        id: history
+        run: |
+          previous=$(git tag --merged "$GITHUB_SHA" --sort=-version:refname |
+            awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !seen++ { print }')
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+
+      - name: Calculate the next version from conventional commits
+        id: semver
+        if: github.event_name == 'push' && steps.history.outputs.previous != ''
+        uses: ietf-tools/semver-action@46feaa27e7375da0e3d602721e9fb9573598b880 # v1.12.0
         with:
-          name: acceptance-result
+          token: ${{ github.token }}
+          branch: ${{ github.sha }}
+          fromTag: ${{ steps.history.outputs.previous }}
+          noNewCommitBehavior: silent
+          noVersionBumpBehavior: silent
+
+      - name: Set the build version
+        id: version
+        env:
+          PREVIOUS: ${{ steps.history.outputs.previous }}
+          NEXT: ${{ steps.semver.outputs.next }}
+        run: |
+          # Bootstrap from VERSION on a repository with no SemVer tags.
+          if [[ -z $PREVIOUS ]]; then NEXT="v$(cat VERSION)"; fi
+          tag=${NEXT:-$PREVIOUS}
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf '%s\n' "${tag#v}" > VERSION
+          if [[ $GITHUB_EVENT_NAME == push && $tag != "$PREVIOUS" ]]; then
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install build and integration test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 meson ninja-build cmake pkg-config ccache m4 \
+            libexpat1-dev zlib1g-dev libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev \
+            libxtst-dev xvfb openssh-server openssh-client bubblewrap foot \
+            fontconfig fonts-dejavu-core
+          bwrap --unshare-all --ro-bind / / -- true
+
+      - name: Verify the Dyne toolchain and cache pinned archives
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/dyne/musl/releases/download/2.2.0/dyne-gcc-musl-x86_64.tar.xz -o musl.tar.xz
+          echo '31420e4f978e7ccbcc597ca5e18c2dcbe640ea6985ed6325112d8a171a72ece3  musl.tar.xz' | sha256sum -c -
+          sudo tar --no-same-owner -xJf musl.tar.xz -C /opt
+          cd "$GITHUB_WORKSPACE"
+          tools/build-host --verify-sources --build-dir build/verification
+          python3 tools/build-client --fetch-only
+
+      - name: Build offline and run all checks
+        shell: bash
+        run: tools/check all 2>&1 | tee build/check-all.log
+
+      - name: Retain test and build logs
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: test-logs
           path: |
-            ${{ runner.temp }}/ssh-wayremote-${{ github.run_id }}-${{ github.run_attempt }}/check-all.log
-            ${{ runner.temp }}/ssh-wayremote-${{ github.run_id }}-${{ github.run_attempt }}/result.json
-            ${{ runner.temp }}/ssh-wayremote-${{ github.run_id }}-${{ github.run_attempt }}/source-manifest.json
+            build/*.log
+            build/deps-*/*.log
+          retention-days: 7
+
+      - name: Package the tested client, static host and matching source
+        run: tools/release-linux
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: steps.version.outputs.tag != ''
+        with:
+          name: linux-x86_64
+          path: build/release/*
+          if-no-files-found: error
+
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.outputs.tag != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: linux-x86_64
+      - name: Publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.test.outputs.tag }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "ssh-wayremote $TAG" --generate-notes \
+            "ssh-wayremote-$TAG-linux-x86_64.tar.gz" SHA256SUMS

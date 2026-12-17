@@ -25,7 +25,7 @@ dir=$HOME/.local/lib/ssh-wayremote
 [ ! -L "$dir/deploy.lock" ] || fail 'unsafe deployment lock'
 exec 9>"$dir/deploy.lock"
 flock -w 20 9 || fail 'deployment lock timeout'
-exe=$dir/host-0.1.0-$digest
+exe=$dir/host-@WR_VERSION@-$digest
 tmp=
 # Invoked indirectly by the EXIT trap.
 # shellcheck disable=SC2317

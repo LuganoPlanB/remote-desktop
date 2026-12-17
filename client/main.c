@@ -152,7 +152,7 @@ int main(int argc,char **argv) {
     if (argc>1 && (!strcmp(argv[1],"--payload-info") || !strcmp(argv[1],"--extract-host"))) return payload_cli(argc,argv);
     const char *relay="ssh-wayremote-host",*verb="connect",*config="";int i=1;bool injected=false;
     if (argc==2 && !strcmp(argv[1],"--help")) { usage();return 0; }
-    if (argc==2 && !strcmp(argv[1],"--version")) { puts("ssh-wayremote 0.1.0 SIXEL+ v1 host=linux/x86_64 protocol=1");return 0; }
+    if (argc==2 && !strcmp(argv[1],"--version")) { puts("ssh-wayremote " WR_VERSION " SIXEL+ v1 host=linux/x86_64 protocol=1");return 0; }
     if (i<argc && !strcmp(argv[i],"--relay")) { if (i+1>=argc) return WR_USAGE;relay=argv[i+1];injected=true;i+=2; }
     if (i<argc && !strcmp(argv[i],"--ssh-config")) { if (i+1>=argc) return WR_USAGE;config=argv[i+1];i+=2; }
     if (i<argc && (!strcmp(argv[i],"connect") || !strcmp(argv[i],"start") || !strcmp(argv[i],"attach") || !strcmp(argv[i],"status") || !strcmp(argv[i],"exec") || !strcmp(argv[i],"stop"))) verb=argv[i++];

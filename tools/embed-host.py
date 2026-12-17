@@ -18,10 +18,12 @@ def generate(binary, output):
     if 'INTERP' in headers or '(NEEDED)' in headers:
         raise ValueError('payload must have no ELF interpreter or dynamic dependencies')
     version = subprocess.check_output([binary.resolve(), '--version'], text=True, timeout=10).strip()
-    if not version.startswith('ssh-wayremote-host wlroots=0.20.3 '):
+    release = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
+    if (not version.startswith('ssh-wayremote-host wlroots=0.20.3 ') or
+            'version=' + release not in version.split()):
         raise ValueError('host version mismatch')
     compressed = zlib.compress(data, 9)
-    info = dict(os='linux', cpu='x86_64', protocol=1, version='0.1.0',
+    info = dict(os='linux', cpu='x86_64', protocol=1, version=release,
                 size=len(data), compressed_size=len(compressed),
                 sha256=hashlib.sha256(data).hexdigest(), host_version=version)
     rows = [','.join(str(b) for b in compressed[i:i+24]) for i in range(0, len(compressed), 24)]

@@ -20,6 +20,7 @@ import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
 BUILD=Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
+VERSION=(ROOT/'VERSION').read_text().strip()
 HOST=BUILD/'host/ssh-wayremote-host'
 CLIENT=ROOT/'build/client/viewer/ssh-wayremote'
 if os.readlink('/proc/self/ns/pid')==os.environ.get('SSH_WAYREMOTE_TEST_PARENT_PID_NS') or not os.environ.get('SSH_WAYREMOTE_TEST_PARENT_PID_NS'):
@@ -91,7 +92,7 @@ SetEnv LANG=C.UTF-8
         self.wait(listening)
         self.digest=hashlib.sha256(HOST.read_bytes()).hexdigest()
         self.directory=self.home/'.local/lib/ssh-wayremote'
-        self.installed=self.directory/('host-0.1.0-'+self.digest)
+        self.installed=self.directory/(f'host-{VERSION}-'+self.digest)
 
     def tearDown(self):
         # Stop only the owner in this private PID/runtime namespace. Adopted
@@ -214,7 +215,7 @@ SetEnv LANG=C.UTF-8
         self.assertIn(b'startup-noise',result.stderr);self.assertIn(b'remote-diagnostic',result.stderr)
 
     def bootstrap(self):
-        script=(ROOT/'client/bootstrap.sh').read_text()
+        script=(CLIENT.parent/'bootstrap.sh').read_text()
         command="sh -c '"+script.replace("'","'\\''")+"'"
         child=subprocess.Popen(['ssh','-T','-F',self.config,'fixture',command],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         self.children.append(child)
@@ -260,8 +261,8 @@ SetEnv LANG=C.UTF-8
 
     def bootstrap_for_digest(self,digest,binary):
         self.directory.mkdir(parents=True,exist_ok=True);self.directory.chmod(0o700)
-        installed=self.directory/('host-0.1.0-'+digest);shutil.copyfile(binary,installed);installed.chmod(0o700)
-        script=(ROOT/'client/bootstrap.sh').read_text();command="sh -c '"+script.replace("'","'\\''")+"'"
+        installed=self.directory/(f'host-{VERSION}-'+digest);shutil.copyfile(binary,installed);installed.chmod(0o700)
+        script=(CLIENT.parent/'bootstrap.sh').read_text();command="sh -c '"+script.replace("'","'\\''")+"'"
         child=subprocess.Popen(['ssh','-T','-F',self.config,'fixture',command],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE);self.children.append(child)
         self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 Linux x86_64\n')
         child.stdin.write(f'SWRPAYLOAD/1 {digest} {binary.stat().st_size}\n'.encode());child.stdin.flush()

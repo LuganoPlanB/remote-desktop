@@ -148,12 +148,21 @@ build/test sessions before returning; failed checks preserve their
 original status. Result metadata includes platform, tool versions, binary hashes
 and test summaries. Missing prerequisites fail instead of skipping.
 
-The GitHub workflow is manual-only on a trusted self-hosted runner labelled
-`ssh-wayremote`, with the pinned `/opt/dyne/gcc-musl` toolchain, prerequisites
-and preverified archive cache `/opt/ssh-wayremote-source-cache`. It uses read-only
-contents, checkout without retained credentials, the same clean entry point and
-uploads the bounded result plus full command log even on failure. Provisioning
-the runner and triggering hosted CI are separate operator actions.
+GitHub Actions runs `tools/check all` on a fresh Ubuntu 24.04 x86-64 runner
+for pull requests, pushes to `main` and manual checks. It verifies the Dyne
+musl 2.2.0 toolchain archive and pinned dependencies before the offline build.
+The read-only test job retains build logs for seven days and packages the
+tested binaries. Only the publish job on a qualifying push to `main` has
+write access.
+
+The initial release uses `VERSION`. After that, ietf-tools/semver-action
+compares the latest reachable release tag with the commit under test.
+Use Conventional Commits such as `fix:` for patches and `feat:` for minor
+releases. A push without a version bump still runs the tests. CI writes
+the selected version into its checkout before building, so the matching
+source in `delivery/` contains the exact release version. For a local
+rebuild from a Git tag, write its version without the leading `v` into
+`VERSION` before building.
 
 Measured on Linux x86-64 with real OpenSSH and foot 1.21.0, Pixman 1280×720,
 software SDL/Xvfb and DejaVu Sans Mono at 16/32px: 24 continuations (12 detach,

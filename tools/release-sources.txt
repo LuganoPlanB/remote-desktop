@@ -1,4 +1,5 @@
 .github/workflows/check.yml
+VERSION
 docs/operator.md
 tests/docs.py
 tests/reconnect-client.c
@@ -6,3 +7,4 @@ tests/reconnect.py
 tools/check-clean.py
 tools/prepare-foot.py
 tools/release-sources.txt
+tools/release-linux

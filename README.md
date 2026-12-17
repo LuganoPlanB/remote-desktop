@@ -5,8 +5,13 @@ command in foot, close the viewer, and finish it from a new client connection.
 Linux x86-64 is supported on both ends. The CLI opens an SDL3/X11 window; a
 generic terminal is not the SIXEL+ graphics peer.
 
-Build the client using [BUILD.md](BUILD.md), or use the matching client and
-`delivery/` source/notices distribution described in [delivery.md](docs/delivery.md).
+Download the [Linux x86-64 release](https://github.com/dyne/ssh-wayremote-/releases/latest)
+and its `SHA256SUMS`. Run `sha256sum -c SHA256SUMS` in the download directory,
+extract the tarball and put `ssh-wayremote` on your PATH. The viewer already
+embeds the included static host. Keep the matching `delivery/` source and
+notices with the binaries when redistributing them. See [delivery.md](docs/delivery.md)
+for details or [BUILD.md](BUILD.md) to build from source.
+
 The host needs OpenSSH, GNU utilities, `flock`, foot (or another native Wayland
 app), fonts and a UTF-8 login locale. No remote build, GPU or existing desktop
 is needed. See the [operator guide](docs/operator.md) for precise prerequisites.

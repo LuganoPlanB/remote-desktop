@@ -15,6 +15,7 @@ spec=importlib.util.spec_from_file_location('builder', ROOT/'tools/native-build.
 builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--offline',action='store_true')
+parser.add_argument('--fetch-only', action='store_true', help='verify and cache SDL without compiling')
 parser.add_argument('--host-build-dir',type=Path)
 args=parser.parse_args()
 build=ROOT/'build/client';build.mkdir(parents=True,exist_ok=True)
@@ -36,6 +37,7 @@ if not archive.exists():
         finally:
             temporary.unlink(missing_ok=True)
 if hashlib.sha256(archive.read_bytes()).hexdigest()!=pin['sha256']: raise RuntimeError('SDL digest mismatch')
+if args.fetch_only: sys.exit(0)
 source=build/'SDL3';builder.extract_source(archive,source,pin['sha256'])
 env=os.environ.copy()
 def run(command): subprocess.run(list(map(str,command)),cwd=ROOT,env=env,check=True)
@@ -51,7 +53,7 @@ run(['cmake','-S',source,'-B',build/'sdl','-DCMAKE_BUILD_TYPE=Release',
      '-DSDL_AUDIO=OFF','-DSDL_WAYLAND=OFF','-DSDL_X11=ON','-DSDL_X11_XTEST=OFF',
      '-DCMAKE_C_COMPILER_LAUNCHER='+('ccache' if shutil.which('ccache') else '')])
 run(['cmake','--build',build/'sdl','--parallel','4'])
-run(['cmake','-S',ROOT/'client','-B',build/'viewer','-DCMAKE_BUILD_TYPE=Debug',
+run(['cmake','-S',ROOT/'client','-B',build/'viewer','-DCMAKE_BUILD_TYPE=Release',
      '-DWR_HOST_BINARY='+str(host_build/'host/ssh-wayremote-host'),
      '-DSDL3_DIR='+str(build/'sdl'),
      '-DCMAKE_C_COMPILER_LAUNCHER='+('ccache' if shutil.which('ccache') else '')])

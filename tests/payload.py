@@ -36,6 +36,10 @@ class Payload(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         info = json.loads(result.stdout)
         self.assertEqual((info['os'], info['cpu'], info['protocol']), ('linux', 'x86_64', 1))
+        version = (ROOT / 'VERSION').read_text().strip()
+        self.assertEqual(info['version'], version)
+        self.assertEqual(run(CLIENT, '--version').stdout.decode().split()[1], version)
+        self.assertIn('version=' + version, run(HOST, '--version').stdout.decode().split())
         self.assertEqual(info['size'], HOST.stat().st_size)
         self.assertEqual(info['sha256'], hashlib.sha256(HOST.read_bytes()).hexdigest())
         relocated = self.root / 'client'
@@ -134,6 +138,7 @@ class Payload(unittest.TestCase):
         with tarfile.open(CLIENT.parent/'delivery/corresponding-source.tar.gz') as archive:
             archive.extractall(self.root,filter='data')
         source=self.root/'ssh-wayremote'
+        self.assertEqual((source/'VERSION').read_bytes(), (ROOT/'VERSION').read_bytes())
         (source/'private-user-file').write_text('must not ship')
         (source/'notices/local.note').write_text('must not ship either')
         client=self.root/'client';shutil.copyfile(CLIENT,client);client.chmod(0o700)

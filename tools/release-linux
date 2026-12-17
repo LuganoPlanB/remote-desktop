@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Package the binaries from tools/check all without recompiling or stripping them.
+set -euo pipefail
+cd "$(dirname -- "$0")/.."
+version=$(cat VERSION)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+name=ssh-wayremote-v$version-linux-x86_64
+stage=$(mktemp -d build/release.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+mkdir "$stage/$name"
+cp -R build/client/viewer/{ssh-wayremote,delivery} README.md docs "$stage/$name/"
+client=$stage/$name/ssh-wayremote
+[[ $("$client" --version) == "ssh-wayremote $version "* ]]
+"$client" --extract-host "$stage/$name/ssh-wayremote-host"
+cmp "$stage/$name/ssh-wayremote-host" "$(cat build/last-deps.txt)/host/ssh-wayremote-host"
+mkdir -p build/release
+tar -C "$stage" -czf "build/release/$name.tar.gz" "$name"
+cd build/release
+sha256sum "$name.tar.gz" > SHA256SUMS

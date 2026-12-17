@@ -55,7 +55,7 @@ bootstrap receives `SWRPAYLOAD/1 SHA256 SIZE`, reuses an exact verified executab
 or requests the raw verified embedded host. New files are staged with private
 permissions under `~/.local/lib/ssh-wayremote/.upload.*`, checked for exact size
 and SHA-256, tested for executability, then renamed to
-`host-0.1.0-SHA256`. The final installation directory must have mode 0700 and
+`host-VERSION-SHA256`. The final installation directory must have mode 0700 and
 the files mode 0700. Symlinked installation directories are refused. Concurrent
 uploads and owner creation are serialized by a deployment lock. No installed
 executable is overwritten. Failed and interrupted transfers remove their own
