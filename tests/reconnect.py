@@ -13,6 +13,7 @@ import signal
 import socket
 import struct
 import subprocess
+import tempfile
 import time
 import unittest
 import zlib
@@ -27,6 +28,34 @@ BUILD=ssh.BUILD
 CLIENT=ssh.CLIENT
 EVIDENCE=BUILD/'reconnect-evidence'
 EVIDENCE.mkdir(exist_ok=True)
+
+
+def interactive_shell_pid(foot_pid, proc=Path('/proc')):
+    children=proc/f'{foot_pid}/task/{foot_pid}/children'
+    for pid in children.read_text().split():
+        try:
+            cmdline=(proc/pid/'cmdline').read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # A startup helper exited during discovery.
+        if cmdline==b'/bin/sh\0-i\0':
+            return int(pid)
+    return None
+
+
+class ShellDiscovery(unittest.TestCase):
+    def test_skip_transient_children_before_interactive_shell(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc=Path(root)
+            children=proc/'10/task/10/children'
+            children.parent.mkdir(parents=True)
+            children.write_text('11 12 ')
+            (proc/'12').mkdir()
+            (proc/'12/cmdline').write_bytes(b'/bin/sh\0/helper\0add\0')
+            self.assertIsNone(interactive_shell_pid(10,proc))
+            children.write_text('11 12 13 ')
+            (proc/'13').mkdir()
+            (proc/'13/cmdline').write_bytes(b'/bin/sh\0-i\0')
+            self.assertEqual(interactive_shell_pid(10,proc),13)
 
 
 class Reconnect(unittest.TestCase):
@@ -126,8 +155,11 @@ class Reconnect(unittest.TestCase):
                    '/bin/sh','-i')
         self.assertEqual(r.returncode,0,r.stderr)
         self.foot_pid=int(re.search(rb'pid=(\d+)',r.stdout)[1])
-        self.wait(lambda:Path(f'/proc/{self.foot_pid}/task/{self.foot_pid}/children').read_text().strip())
-        self.shell_pid=int(Path(f'/proc/{self.foot_pid}/task/{self.foot_pid}/children').read_text().split()[0])
+        # foot can launch its utmp helper before the interactive shell.
+        def shell_ready():
+            self.shell_pid=interactive_shell_pid(self.foot_pid)
+            return self.shell_pid is not None
+        self.wait(shell_ready)
         self.assertEqual(Path(f'/proc/{self.foot_pid}/comm').read_text().strip(),'foot')
         self.sockets={p.name:(p.stat().st_ino,p.stat().st_mode) for p in self.path.iterdir() if p.is_socket()}
         self.install_stamp=(self.installed.stat().st_ino,self.installed.stat().st_mtime_ns)
@@ -140,7 +172,8 @@ class Reconnect(unittest.TestCase):
 
     def stable(self,nonce):
         self.assertEqual(self.status('detached'),self.identity)
-        for pid in (self.pid,self.counter_pid,self.foot_pid,self.shell_pid):self.assertTrue(Path(f'/proc/{pid}').exists())
+        for role,pid in (('host',self.pid),('counter',self.counter_pid),('foot',self.foot_pid),('shell',self.shell_pid)):
+            self.assertTrue(Path(f'/proc/{pid}').exists(),f'{role} pid={pid} exited during reconnect')
         self.assertEqual(self.counter.read_text().count('IDENTITY '),1)
         self.assertIn('nonce='+nonce,self.counter.read_text())
         self.assertEqual(self.sockets,{p.name:(p.stat().st_ino,p.stat().st_mode) for p in self.path.iterdir() if p.is_socket()})
@@ -336,12 +369,14 @@ class Reconnect(unittest.TestCase):
             else:
                 self.assertEqual(Path(f'/proc/{self.pid}/exe').resolve(),self.installed)
                 os.kill(self.pid,signal.SIGTERM if action=='term' else signal.SIGKILL)
-            self.logout();self.status('absent')
-            if action=='kill':
-                # Forced compositor death disconnects clients; it cannot reap them.
-                self.wait(lambda:all(not Path(f'/proc/{p}').exists() or Path(f'/proc/{p}/stat').read_text().split()[2]=='Z' for p in owned))
-            self.reap()
-            self.wait(lambda:all(not Path(f'/proc/{p}').exists() for p in owned))
+            self.logout()
+            # SIGTERM cleanup can outlast SSH logout. After SIGKILL the test
+            # runner also inherits the disconnected clients as they exit.
+            def all_exited():
+                self.reap()
+                return all(not Path(f'/proc/{p}').exists() for p in owned)
+            self.wait(all_exited)
+            self.status('absent')
             self.observed.append(dict(exitPath=action,instance=identity.decode(),remainingOwned=[]))
             previous=identity
         self.start();self.assertNotEqual(self.identity,previous)
