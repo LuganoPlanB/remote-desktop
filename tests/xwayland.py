@@ -117,16 +117,24 @@ class Session(unittest.TestCase):
     def test_owner_reconnect_and_stop_with_live_x11(self):
         self.env.update(HOME=str(self.root), PATH=str(self.runtime/'bin')+':/usr/bin:/bin',
                         LD_LIBRARY_PATH=str(self.runtime/'lib/x86_64-linux-gnu'), DISPLAY=':invalid')
-        pid, ready=self.start(self.fixture,str(self.root/'x.log'))
-        self.wait(lambda:(self.root/'x.log').exists() and 'PAINT' in (self.root/'x.log').read_text())
-        first=(self.root/'x.log').read_text()
-        for cycle in range(2):
+        events = self.root / 'x.log'
+        pid, ready = self.start(self.fixture, str(events))
+        self.wait(lambda: events.exists() and {'PAINT', 'FOCUS'} <= set(events.read_text().splitlines()))
+        # Configure and focus events may still arrive while the viewer reconnects.
+        # Track the live X11 client independently of its asynchronous event log.
+        def x11_clients():
+            return [child for child in self.children(pid)
+                    if Path(f'/proc/{child}/exe').resolve() == self.fixture.resolve()]
+
+        clients = x11_clients()
+        self.assertEqual(len(clients), 1)
+        for _ in range(2):
             peer=relay.Peer(self.path).attach()
             self.addCleanup(peer.close)
             self.assertEqual(peer.send(3)[0],0) # release lease; application persists
             peer.close()
-            self.assertIn('detached',self.run_host('status').stdout)
-        self.assertEqual((self.root/'x.log').read_text(),first)
+            self.assertEqual(self.run_host('status').stdout, ready)
+            self.assertEqual(x11_clients(), clients)
         self.assertEqual(self.run_host('stop').returncode,0)
         self.assertEqual(os.waitpid(pid,0)[1],0)
         self.pids.remove(pid)
