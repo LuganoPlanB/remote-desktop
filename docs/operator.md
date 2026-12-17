@@ -188,7 +188,9 @@ they do not establish survival on a host that reaps user processes.
 
 X11 support is enabled by default. Install your distribution's Xwayland package
 (version 21.1 or later, including its xkbcomp/keymap runtime dependencies) on the
-remote host and ensure `Xwayland` is on the SSH login PATH. The static payload
+remote host and ensure `Xwayland` is on the SSH login PATH. On minimal Ubuntu
+24.04 hosts, include `libegl1` and `libegl-mesa0` so Xwayland can probe EGL
+even when the compositor uses software rendering. The static payload
 contains the X11 window manager, while the host supplies the server executable.
 Each desktop reserves its own display and starts Xwayland lazily on the first
 X11 connection. Apps receive that display alongside the private Wayland socket;
