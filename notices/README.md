@@ -20,6 +20,8 @@ directory and make the matching source archives available with their build.
 | Pixman 0.46.4 | static target | MIT and component terms, pixman-COPYING |
 | libffi 3.4.6 | static Wayland dependency | MIT, libffi-LICENSE; build tooling libffi-LICENSE-BUILDTOOLS |
 | zlib 1.3.1 | static target | zlib license, zlib-LICENSE and zlib-README |
+| Xau 1.0.12, XCB 1.17.0, xcb-util-wm 0.4.2 | static X11 window manager dependencies | permissive licenses, xau-COPYING, xcb-COPYING, xcb-util-wm-COPYING |
+| xorgproto 2024.1, xcb-proto 1.17.0 | build protocol definitions | component permissive terms, xorgproto-COPYING, xcb-proto-COPYING |
 | Bison 3.8.2 | native build tool only | GPL v3+, bison-COPYING; generated parsers carry upstream skeleton exception notices |
 | musl 1.2.5 | toolchain target runtime | MIT and component terms, musl-COPYRIGHT |
 | GCC 15.1.0 libgcc | toolchain target runtime | GPL v3 with Runtime Library Exception, GPL-3 and GCC-COPYING.RUNTIME |
@@ -64,3 +66,6 @@ SHA256 `9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3`.
 New client code is GPL-3.0-or-later; its viewport implementation is informed by
 the attributed ssh-desktop frontend. The client links native system zlib and
 SDL's X11 dependencies; the static host dependency contract is unchanged.
+
+The optional system Xwayland executable and its dependencies are supplied by the
+host operating system and are not included in the payload.

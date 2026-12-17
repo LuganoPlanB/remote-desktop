@@ -8,3 +8,10 @@ tools/check-clean.py
 tools/prepare-foot.py
 tools/release-sources.txt
 tools/release-linux
+tests/x11-client.c
+tests/xwayland.py
+notices/xau-COPYING
+notices/xcb-COPYING
+notices/xcb-proto-COPYING
+notices/xcb-util-wm-COPYING
+notices/xorgproto-COPYING

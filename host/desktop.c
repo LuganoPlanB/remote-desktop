@@ -1,5 +1,6 @@
 /* Scene/listener structure adapted from wlroots 0.20.3 tinywl (CC0).
  * Source: commit 4748d7d6088bf598e8f0858f128b9d2c99f3f6e0, tinywl/tinywl.c. */
+#define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
 #include "desktop.h"
 #include "apps.h"
@@ -35,6 +36,8 @@
 #include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/util/edges.h>
+#include <wlr/xwayland.h>
+#include <wlr/xwayland/server.h>
 
 enum { WIDTH = 1280, HEIGHT = 720 };
 struct desktop {
@@ -50,6 +53,8 @@ struct desktop {
     struct wlr_seat *seat;
     struct wlr_keyboard keyboard;
     struct app_manager apps;
+    struct wlr_xwayland *xwayland;
+    struct wl_listener new_xsurface;
     struct capture capture;
     struct wlr_cursor *cursor;
     bool cursor_visible, held_keys[768], held_buttons[8];
@@ -118,6 +123,8 @@ struct window {
     struct wl_list link;
     struct desktop *desktop;
     struct wlr_xdg_toplevel *xdg;
+    struct wlr_xwayland_surface *x11;
+    struct wl_listener associate, dissociate, configure, geometry, tree_destroy;
     struct wlr_scene_tree *tree;
     struct wl_listener map, unmap, commit, destroy, move, resize, maximize, fullscreen;
 };
@@ -125,17 +132,26 @@ static uint32_t milliseconds(void) {
     struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
     return (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
 }
+static struct wlr_surface *window_surface(struct window *window) {
+    return window->x11 ? window->x11->surface : window->xdg->base->surface;
+}
+static void activate_window(struct window *window, bool active) {
+    if (window->x11) wlr_xwayland_surface_activate(window->x11, active);
+    else wlr_xdg_toplevel_set_activated(window->xdg, active);
+}
 static void focus_window(struct desktop *desktop, struct window *window) {
     if (desktop->focused == window) return;
-    if (desktop->focused) wlr_xdg_toplevel_set_activated(desktop->focused->xdg, false);
+    if (desktop->focused) activate_window(desktop->focused, false);
     desktop->focused = window;
     if (!window) { wlr_seat_keyboard_clear_focus(desktop->seat); return; }
     wl_list_remove(&window->link); wl_list_insert(&desktop->windows, &window->link);
     wlr_scene_node_raise_to_top(&window->tree->node);
-    wlr_xdg_toplevel_set_activated(window->xdg, true);
-    wlr_seat_keyboard_notify_enter(desktop->seat, window->xdg->base->surface,
+    activate_window(window, true);
+    wlr_seat_keyboard_notify_enter(desktop->seat, window_surface(window),
         desktop->keyboard.keycodes, desktop->keyboard.num_keycodes, &desktop->keyboard.modifiers);
-    printf("FOCUS title=%s\n", window->xdg->title ? window->xdg->title : "");
+    if (window->x11 && !window->x11->override_redirect) wlr_xwayland_surface_restack(window->x11, NULL, XCB_STACK_MODE_ABOVE);
+    const char *title = window->x11 ? window->x11->title : window->xdg->title;
+    printf("FOCUS title=%s\n", title ? title : "");
 }
 void desktop_key(struct desktop *desktop, uint32_t key, bool pressed) {
     if (key>=768 || desktop->held_keys[key]==pressed || (pressed && desktop->held_count>=32)) return;
@@ -147,8 +163,12 @@ void desktop_key(struct desktop *desktop, uint32_t key, bool pressed) {
     if (shortcut) {
         desktop->f1_consumed = pressed;
         if (pressed && wl_list_length(&desktop->windows) > 1) {
-            struct window *next = wl_container_of(desktop->windows.prev, next, link);
-            focus_window(desktop, next);
+            struct window *next;
+            wl_list_for_each_reverse(next, &desktop->windows, link) {
+                if (next != desktop->focused && (!next->x11 || !next->x11->override_redirect)) {
+                    focus_window(desktop, next); break;
+                }
+            }
         }
         return;
     }
@@ -178,7 +198,9 @@ void desktop_pointer_motion(struct desktop *desktop, double x, double y) {
     if (desktop->grabbed) {
         struct window *window = desktop->grabbed;
         if (desktop->moving) {
-            wlr_scene_node_set_position(&window->tree->node, (int)(x - desktop->grab_x), (int)(y - desktop->grab_y));
+            int wx = (int)(x - desktop->grab_x), wy = (int)(y - desktop->grab_y);
+            wlr_scene_node_set_position(&window->tree->node, wx, wy);
+            if (window->x11) wlr_xwayland_surface_configure(window->x11, wx, wy, window->x11->width, window->x11->height);
         } else {
             int left = desktop->grab_box.x, top = desktop->grab_box.y;
             int right = left + desktop->grab_box.width, bottom = top + desktop->grab_box.height;
@@ -187,9 +209,14 @@ void desktop_pointer_motion(struct desktop *desktop, double x, double y) {
             if (desktop->resize_edges & WLR_EDGE_RIGHT) right = edge_x > left ? edge_x : left + 1;
             if (desktop->resize_edges & WLR_EDGE_TOP) top = edge_y < bottom ? edge_y : bottom - 1;
             if (desktop->resize_edges & WLR_EDGE_BOTTOM) bottom = edge_y > top ? edge_y : top + 1;
-            wlr_scene_node_set_position(&window->tree->node, left - window->xdg->base->geometry.x,
-                top - window->xdg->base->geometry.y);
-            wlr_xdg_toplevel_set_size(window->xdg, right - left, bottom - top);
+            if (window->x11) {
+                wlr_scene_node_set_position(&window->tree->node, left, top);
+                wlr_xwayland_surface_configure(window->x11, left, top, right-left, bottom-top);
+            } else {
+                wlr_scene_node_set_position(&window->tree->node, left - window->xdg->base->geometry.x,
+                    top - window->xdg->base->geometry.y);
+                wlr_xdg_toplevel_set_size(window->xdg, right - left, bottom - top);
+            }
         }
         return;
     }
@@ -261,7 +288,10 @@ void desktop_input_reset(struct desktop *desktop) {
     desktop->f1_consumed=false;
 }
 void desktop_close_focused(struct desktop *desktop) {
-    if (desktop->focused) wlr_xdg_toplevel_send_close(desktop->focused->xdg);
+    if (desktop->focused) {
+        if (desktop->focused->x11) wlr_xwayland_surface_close(desktop->focused->x11);
+        else wlr_xdg_toplevel_send_close(desktop->focused->xdg);
+    }
 }
 int desktop_spawn(struct desktop *desktop, char *const argv[], pid_t *pid) {
     return apps_spawn(&desktop->apps, argv, pid);
@@ -303,7 +333,9 @@ static void window_map(struct wl_listener *listener, void *data) {
     struct window *window = wl_container_of(listener, window, map);
     window->desktop->maps++;
     wl_list_insert(&window->desktop->windows, &window->link);
-    focus_window(window->desktop, window);
+    if (!window->x11 || !window->x11->override_redirect ||
+            wlr_xwayland_surface_override_redirect_wants_focus(window->x11))
+        focus_window(window->desktop, window);
     printf("MAP count=%u\n", window->desktop->maps);
 }
 static void window_unmap(struct wl_listener *listener, void *data) {
@@ -367,6 +399,102 @@ static void new_toplevel(struct wl_listener *listener, void *data) {
     window->resize.notify = request_resize; wl_signal_add(&window->xdg->events.request_resize, &window->resize);
     window->maximize.notify = request_maximize; wl_signal_add(&window->xdg->events.request_maximize, &window->maximize);
     window->fullscreen.notify = request_fullscreen; wl_signal_add(&window->xdg->events.request_fullscreen, &window->fullscreen);
+}
+/* X11 windows share the compositor's window stack, seat and interactive grabs.
+ * Association can repeat after unmapping: listeners and scene nodes follow the
+ * Wayland surface lifetime, while the X window lives until destroy. */
+static void x11_geometry(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, geometry);
+    if (window->tree) wlr_scene_node_set_position(&window->tree->node, window->x11->x, window->x11->y);
+}
+static void x11_configure(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, configure);
+    struct wlr_xwayland_surface_configure_event *event = data;
+    wlr_xwayland_surface_configure(window->x11, event->x, event->y, event->width, event->height);
+}
+static void x11_move(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, move);
+    struct desktop *desktop = window->desktop;
+    if (!window->tree || desktop->focused != window || !desktop->held_buttons[0]) return;
+    desktop->grabbed = window; desktop->moving = true;
+    desktop->grab_x = desktop->pointer_x - window->tree->node.x;
+    desktop->grab_y = desktop->pointer_y - window->tree->node.y;
+    puts("REQUEST move accepted");
+}
+static void x11_resize(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, resize);
+    struct wlr_xwayland_resize_event *event = data;
+    struct desktop *desktop = window->desktop;
+    if (!window->tree || desktop->focused != window || !desktop->held_buttons[0]) return;
+    desktop->grabbed = window; desktop->moving = false; desktop->resize_edges = event->edges;
+    desktop->grab_box = (struct wlr_box){window->x11->x, window->x11->y, window->x11->width, window->x11->height};
+    desktop->grab_x = desktop->pointer_x - (desktop->grab_box.x + ((event->edges & WLR_EDGE_RIGHT) ? desktop->grab_box.width : 0));
+    desktop->grab_y = desktop->pointer_y - (desktop->grab_box.y + ((event->edges & WLR_EDGE_BOTTOM) ? desktop->grab_box.height : 0));
+    puts("REQUEST resize accepted");
+}
+static void x11_tree_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, tree_destroy);
+    wl_list_remove(&window->tree_destroy.link);
+    window->tree = NULL;
+}
+static void x11_map(struct wl_listener *, void *);
+static void x11_unmap(struct wl_listener *, void *);
+static void x11_associate(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, associate);
+    window->tree = wlr_scene_subsurface_tree_create(&window->desktop->scene->tree, window->x11->surface);
+    if (!window->tree) { desktop_shutdown(window->desktop, ENOMEM); return; }
+    window->tree->node.data = window;
+    window->tree_destroy.notify = x11_tree_destroy;
+    wl_signal_add(&window->tree->node.events.destroy, &window->tree_destroy);
+    wlr_scene_node_set_enabled(&window->tree->node, false);
+    x11_geometry(&window->geometry, NULL);
+    window->map.notify = x11_map;
+    wl_signal_add(&window->x11->surface->events.map, &window->map);
+    window->unmap.notify = x11_unmap;
+    wl_signal_add(&window->x11->surface->events.unmap, &window->unmap);
+}
+static void x11_map(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, map);
+    wlr_scene_node_set_enabled(&window->tree->node, true);
+    window_map(listener, data);
+}
+static void x11_unmap(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, unmap);
+    if (window->tree) wlr_scene_node_set_enabled(&window->tree->node, false);
+    window_unmap(listener, data);
+}
+static void x11_dissociate(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, dissociate);
+    wl_list_remove(&window->map.link); wl_list_remove(&window->unmap.link);
+    if (window->tree) wlr_scene_node_destroy(&window->tree->node);
+}
+static void x11_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct window *window = wl_container_of(listener, window, destroy);
+    wl_list_remove(&window->associate.link); wl_list_remove(&window->dissociate.link);
+    wl_list_remove(&window->destroy.link); wl_list_remove(&window->configure.link);
+    wl_list_remove(&window->geometry.link); wl_list_remove(&window->move.link); wl_list_remove(&window->resize.link);
+    window->desktop->destroys++;
+    free(window);
+}
+static void new_xsurface(struct wl_listener *listener, void *data) {
+    struct desktop *desktop = wl_container_of(listener, desktop, new_xsurface);
+    struct window *window = calloc(1, sizeof(*window));
+    if (!window) { desktop_shutdown(desktop, ENOMEM); return; }
+    window->desktop = desktop; window->x11 = data; wl_list_init(&window->link);
+    wl_list_init(&window->map.link); wl_list_init(&window->unmap.link);
+    window->associate.notify = x11_associate; wl_signal_add(&window->x11->events.associate, &window->associate);
+    window->dissociate.notify = x11_dissociate; wl_signal_add(&window->x11->events.dissociate, &window->dissociate);
+    window->destroy.notify = x11_destroy; wl_signal_add(&window->x11->events.destroy, &window->destroy);
+    window->configure.notify = x11_configure; wl_signal_add(&window->x11->events.request_configure, &window->configure);
+    window->geometry.notify = x11_geometry; wl_signal_add(&window->x11->events.set_geometry, &window->geometry);
+    window->move.notify = x11_move; wl_signal_add(&window->x11->events.request_move, &window->move);
+    window->resize.notify = x11_resize; wl_signal_add(&window->x11->events.request_resize, &window->resize);
 }
 struct popup {
     struct wlr_xdg_popup *xdg;
@@ -606,6 +734,51 @@ static int control_ready(int fd, uint32_t mask, void *data) {
     }
     return 0;
 }
+/* Resolve the host executable once before exposing a lazy display. wlroots'
+ * compiled fallback access check does not search PATH. */
+static bool executable_file(const char *path) {
+    struct stat info;
+    return stat(path, &info) == 0 && S_ISREG(info.st_mode) && access(path, X_OK) == 0;
+}
+static char *xwayland_executable(void) {
+    const char *name = getenv("WLR_XWAYLAND");
+    if (!name) name = "Xwayland";
+    if (!name[0]) return NULL;
+    if (strchr(name, '/')) return executable_file(name) ? realpath(name, NULL) : NULL;
+    const char *path = getenv("PATH");
+    if (!path) path = "/usr/bin:/bin";
+    for (const char *entry = path;;) {
+        const char *end = strchr(entry, ':');
+        size_t length = end ? (size_t)(end-entry) : strlen(entry);
+        char candidate[4096];
+        int n = snprintf(candidate, sizeof(candidate), "%.*s%s%s", (int)length, entry, length ? "/" : "./", name);
+        if (n > 0 && n < (int)sizeof(candidate) && executable_file(candidate)) {
+            char *absolute = realpath(candidate, NULL);
+            if (absolute) return absolute;
+        }
+        if (!end) break;
+        entry = end+1;
+    }
+    return NULL;
+}
+/* Read on desktop creation, including an SSH-deployed owner. Environment wins
+ * over the per-account setting; attaching never changes an existing desktop. */
+static int xwayland_enabled(void) {
+    const char *value = getenv("SSH_WAYREMOTE_XWAYLAND");
+    if (value) return !strcmp(value, "0") ? 0 : !strcmp(value, "1") ? 1 : -1;
+    const char *home = getenv("HOME");
+    if (!home || home[0] != '/') return 1;
+    char path[4096];
+    int n = snprintf(path, sizeof(path), "%s/.config/ssh-wayremote/xwayland", home);
+    if (n < 0 || n >= (int)sizeof(path)) return -1;
+    FILE *file = fopen(path, "re");
+    if (!file) return errno == ENOENT ? 1 : -1;
+    int setting = fgetc(file), next = fgetc(file);
+    if (next == '\n') next = fgetc(file);
+    bool valid = next == EOF && !ferror(file) && (setting == '0' || setting == '1');
+    fclose(file);
+    return valid ? setting - '0' : -1;
+}
 int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     int baseline_fds = count_fds();
     struct desktop desktop = {.control_fd = -1, .hooks = hooks};
@@ -613,6 +786,10 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     wl_list_init(&desktop.windows);
     char **startup = NULL;
     bool inject_failure = false;
+    int enable_xwayland = xwayland_enabled();
+    if (enable_xwayland < 0) {
+        fprintf(stderr, "Xwayland setting must be 0 or 1 (SSH_WAYREMOTE_XWAYLAND or ~/.config/ssh-wayremote/xwayland)\n"); return 2;
+    }
     bool inherited_control = false;
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--snapshots") && i + 1 < argc) desktop.snapshots = argv[++i];
@@ -669,8 +846,8 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     desktop.cursor=wlr_cursor_create();
     if (!desktop.cursor) goto cleanup;
     wlr_cursor_attach_output_layout(desktop.cursor,desktop.layout);
-    if (!desktop.scene_layout || !desktop.seat ||
-            !wlr_compositor_create(desktop.display, 6, desktop.renderer) ||
+    struct wlr_compositor *compositor = wlr_compositor_create(desktop.display, 6, desktop.renderer);
+    if (!desktop.scene_layout || !desktop.seat || !compositor ||
             !wlr_subcompositor_create(desktop.display) ||
             !wlr_data_device_manager_create(desktop.display)) goto cleanup;
     static const struct wlr_keyboard_impl keyboard_impl = {.name = "wayremote"};
@@ -686,6 +863,22 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     wlr_seat_set_capabilities(desktop.seat, WL_SEAT_CAPABILITY_KEYBOARD | WL_SEAT_CAPABILITY_POINTER);
     if (!apps_init(&desktop.apps, loop, runtime, hooks != NULL)) goto cleanup;
     desktop.apps_ready = true;
+    if (enable_xwayland) {
+        /* wlroots checks its compiled fallback; WLR_XWAYLAND may select a
+         * host binary. Failure reserves no DISPLAY and never blocks Wayland. */
+        char *executable = xwayland_executable();
+        if (executable && setenv("WLR_XWAYLAND", executable, 1) == 0)
+            desktop.xwayland = wlr_xwayland_create(desktop.display, compositor, true);
+        free(executable);
+        if (desktop.xwayland) {
+            wlr_xwayland_set_seat(desktop.xwayland, desktop.seat);
+            desktop.new_xsurface.notify = new_xsurface;
+            wl_signal_add(&desktop.xwayland->events.new_surface, &desktop.new_xsurface);
+            desktop.apps.external_child = &desktop.xwayland->server->pid;
+            desktop.apps.xdisplay = desktop.xwayland->display_name;
+            printf("XWAYLAND lazy display=%s\n", desktop.apps.xdisplay);
+        } else puts("XWAYLAND unavailable");
+    } else puts("XWAYLAND disabled");
     desktop.apps.exec_result = initial_exec_result; desktop.apps.result_data = &desktop;
     const float color[4] = {32.0f / 255, 64.0f / 255, 128.0f / 255, 1};
     if (!wlr_scene_rect_create(&desktop.scene->tree, WIDTH, HEIGHT, color)) goto cleanup;
@@ -713,6 +906,11 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     wl_display_run(desktop.display);
 cleanup:
     if (hooks) hooks->finish(hooks->data);
+    if (desktop.xwayland) {
+        wl_list_remove(&desktop.new_xsurface.link);
+        wlr_xwayland_destroy(desktop.xwayland);
+        desktop.apps.external_child = NULL;
+    }
     if (desktop.display) wl_display_destroy_clients(desktop.display);
     if (desktop.apps_ready && !apps_finish(&desktop.apps)) desktop.failed = true;
     if (desktop.keyboard_ready) wlr_keyboard_finish(&desktop.keyboard);

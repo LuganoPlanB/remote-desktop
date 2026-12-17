@@ -85,6 +85,8 @@ def all_checks():
     if not result:
         result = windows()
     if not result:
+        result = owner(None, 'xwayland')
+    if not result:
         result = owner()
     if not result:
         result = relay()
@@ -131,7 +133,7 @@ def windows(build=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input', 'payload', 'ssh', 'reconnect', 'docs', 'all'])
+    parser.add_argument('group', choices=['deps', 'static', 'scene', 'windows', 'xwayland', 'owner', 'relay', 'signals', 'capture', 'wire', 'pacing', 'viewer', 'input', 'payload', 'ssh', 'reconnect', 'docs', 'all'])
     parser.add_argument('--build-dir', type=Path, help='existing dependency build for static/scene/windows/owner/relay/signals/capture/wire/pacing checks')
     args = parser.parse_args()
     if args.build_dir and args.group in ('deps', 'all'):
@@ -139,6 +141,7 @@ def main():
     return {'deps': deps, 'static': lambda: static(args.build_dir.resolve() if args.build_dir else None),
             'scene': lambda: scene(args.build_dir.resolve() if args.build_dir else None),
             'windows': lambda: windows(args.build_dir.resolve() if args.build_dir else None),
+            'xwayland': lambda: owner(args.build_dir.resolve() if args.build_dir else None, 'xwayland'),
             'owner': lambda: owner(args.build_dir.resolve() if args.build_dir else None),
             'relay': lambda: relay(args.build_dir.resolve() if args.build_dir else None),
             'signals': lambda: signals(args.build_dir.resolve() if args.build_dir else None),

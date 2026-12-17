@@ -183,3 +183,36 @@ exact conditions and hashes; 88 PPMs cover before/after terminal/counter images.
 Every isolated final cleanup recorded no live test daemons. Those tests use
 PAM-disabled synthetic loopback accounts that retain processes after logout;
 they do not establish survival on a host that reaps user processes.
+
+## X11 applications
+
+X11 support is enabled by default. Install your distribution's Xwayland package
+(version 21.1 or later, including its xkbcomp/keymap runtime dependencies) on the
+remote host and ensure `Xwayland` is on the SSH login PATH. The static payload
+contains the X11 window manager, while the host supplies the server executable.
+Each desktop reserves its own display and starts Xwayland lazily on the first
+X11 connection. Apps receive that display alongside the private Wayland socket;
+inherited DISPLAY, XAUTHORITY and WAYLAND_SOCKET values are cleared.
+
+For example, `ssh-wayremote exec user@host -- xterm` opens an independent X11
+window beside native Wayland apps. Click to focus or use Alt+F1 to cycle managed
+windows. Application requests move/resize windows; menus and tooltips use X11
+override-redirect surfaces. Detaching preserves both kinds of applications and
+their display; stop closes the server and reaps owned applications. X11 clients
+on the same desktop share the usual X11 trust model.
+
+To disable X11 for new desktops, run this in the remote account:
+
+```sh
+mkdir -p "$HOME/.config/ssh-wayremote"
+printf '0\n' > "$HOME/.config/ssh-wayremote/xwayland"
+```
+
+This works with normal SSH deployment without forwarding environment variables.
+Use `1` or remove the file to restore the default. `SSH_WAYREMOTE_XWAYLAND=0` or
+`1` in the host process environment overrides the file. Changes apply when a new
+desktop is created; stop an existing desktop first. `WLR_XWAYLAND` can select an
+alternate executable path. Missing or disabled Xwayland leaves DISPLAY unset
+and native Wayland apps working. An installed server that fails to start is
+reported in the owner log and cannot provide X11 apps; the Wayland desktop
+continues running. The compositor uses SHM software rendering and needs no GPU.
