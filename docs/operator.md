@@ -2,8 +2,8 @@
 
 ## Supported environment and distribution
 
-For automatic deployment use a Linux x86-64 host with a Linux x86-64 or
-[Windows x64](windows.md) client. See also the [standalone builds](delivery.md).
+For automatic deployment use a Linux x86-64 host with a Linux x86-64,
+[Windows](windows.md) or [macOS](macos.md) client. See also the [standalone builds](delivery.md).
 The local Linux client requires system OpenSSH,
 an X11 display (including Xwayland supplied by your local desktop), native
 zlib/X11 runtime libraries and the SDL3 libraries linked into the distributed

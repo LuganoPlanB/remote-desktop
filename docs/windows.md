@@ -1,5 +1,6 @@
-# Windows x64 console client
+# Windows x64 and ARM64 console clients
 
+Choose the x86_64 ZIP for Intel or AMD and arm64 for Windows on Arm.
 Extract the ZIP and open PowerShell in its directory. You need the Windows
 OpenSSH client (`ssh.exe` on PATH). SDL and zlib are linked into the executable.
 There is no installer or separate launcher.

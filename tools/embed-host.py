@@ -13,11 +13,20 @@ def generate(binary, output):
     data = binary.read_bytes()
     if len(data) < 64 or data[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', data, 18)[0] != 62:
         raise ValueError('payload requires Linux x86-64 ELF64 little endian')
-    # Independent of the native builder receipt and its static checks.
-    headers = subprocess.check_output(['readelf', '-h', '-l', '-d', binary], text=True)
-    if 'INTERP' in headers or '(NEEDED)' in headers:
-        raise ValueError('payload must have no ELF interpreter or dynamic dependencies')
-    version = subprocess.check_output([binary.resolve(), '--version'], text=True, timeout=10).strip()
+    if sys.platform == 'darwin':
+        # The Linux job has run readelf and the static host tests. Bind the
+        # exact bytes to the inventory from that same trusted Linux release.
+        info = json.loads((binary.parent / 'delivery/manifest.json').read_text())
+        if (info['os'], info['cpu'], info['protocol'], info['size'], info['sha256']) != (
+                'linux', 'x86_64', 1, len(data), hashlib.sha256(data).hexdigest()):
+            raise ValueError('Linux delivery payload mismatch')
+        version = info['host_version']
+    else:
+        # Independent of the native builder receipt and its static checks.
+        headers = subprocess.check_output(['readelf', '-h', '-l', '-d', binary], text=True)
+        if 'INTERP' in headers or '(NEEDED)' in headers:
+            raise ValueError('payload must have no ELF interpreter or dynamic dependencies')
+        version = subprocess.check_output([binary.resolve(), '--version'], text=True, timeout=10).strip()
     release = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
     if (not version.startswith('ssh-wayremote-host wlroots=0.20.3 ') or
             'version=' + release not in version.split()):

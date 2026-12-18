@@ -1,4 +1,4 @@
-"""Run the Windows console client with real OpenSSH against a loopback protocol fixture."""
+"""Run the packaged console client with real OpenSSH against a loopback protocol fixture."""
 import base64
 import hashlib
 import json
@@ -15,9 +15,10 @@ import unittest
 import paramiko
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIENT, HOST = (Path(arg).resolve() for arg in sys.argv[1:3])
+CLIENT, HOST = (Path(arg).absolute() for arg in sys.argv[1:3])
+ARCH = sys.argv[3]
 VERSION = (ROOT / 'VERSION').read_text().strip()
-COMMAND = [CLIENT] if os.name == 'nt' else [os.environ['WINELOADER'], CLIENT]
+COMMAND = [CLIENT] if os.name == 'nt' or sys.platform == 'darwin' else [os.environ['WINELOADER'], CLIENT]
 
 
 class Server(paramiko.ServerInterface):
@@ -39,7 +40,7 @@ class Server(paramiko.ServerInterface):
         return True
 
 
-class WindowsCLI(unittest.TestCase):
+class PortableCLI(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -52,9 +53,15 @@ class WindowsCLI(unittest.TestCase):
 
     def test_console_and_extraction(self):
         image = CLIENT.read_bytes()
-        pe = struct.unpack_from('<I', image, 60)[0]
-        self.assertEqual(image[pe:pe+6], b'PE\0\0\x64\x86')
-        self.assertEqual(struct.unpack_from('<H', image, pe+24+68)[0], 3)  # Windows CUI
+        if sys.platform == 'darwin':
+            cpu = {'x86_64': 0x01000007, 'arm64': 0x0100000c}[ARCH]
+            self.assertEqual(struct.unpack_from('<II', image), (0xfeedfacf, cpu))
+            self.assertEqual(struct.unpack_from('<I', image, 12)[0], 2)  # MH_EXECUTE
+        else:
+            pe = struct.unpack_from('<I', image, 60)[0]
+            cpu = {'x86_64': 0x8664, 'arm64': 0xaa64}[ARCH]
+            self.assertEqual(struct.unpack_from('<4sH', image, pe), (b'PE\0\0', cpu))
+            self.assertEqual(struct.unpack_from('<H', image, pe+24+68)[0], 3)  # Windows CUI
         self.assertIn(b'--ssh-config', self.cli('--help'))
         self.assertEqual(self.cli('--version').decode().split()[1], VERSION)
         self.assertEqual(json.loads(self.cli('--payload-info'))['sha256'],
@@ -138,7 +145,7 @@ class WindowsCLI(unittest.TestCase):
         channel.sendall(b'WAYREMOTE/1 attached instance=' + b'01'*16 + b' lease=' + b'02'*16 + b'\n')
         # The SDL viewer sends a leased ping only after opening its window.
         for _ in range(32):
-            # Windows may report initial pointer motion before the first ping.
+            # SDL may report initial pointer motion before the first ping.
             header = stream.read(48)
             self.assertEqual(header[:4], b'WR01')
             self.assertEqual(header[16:], b'\x01'*16 + b'\x02'*16)

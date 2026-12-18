@@ -8,7 +8,6 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -88,11 +87,11 @@ int ssh_relay(int argc,char **argv) {
     }
     if(count) {if(strcmp(app[0],"--")) return WR_USAGE;app++;count--;}
     if(count>WR_MAX_ARGC) return WR_USAGE;
-    int up[2],down[2];if(pipe2(up,O_CLOEXEC)) return WR_ERROR;
-    if(pipe2(down,O_CLOEXEC)) {close(up[0]);close(up[1]);return WR_ERROR;}
+    int up[2],down[2];if(transport_pipe(up)) return WR_ERROR;
+    if(transport_pipe(down)) {close(up[0]);close(up[1]);return WR_ERROR;}
     pid_t parent=getpid(),pid=fork();
     if(!pid) {
-        if(prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid()!=parent) _exit(1);
+        transport_child(parent);
         if(dup2(up[0],0)<0 || dup2(down[1],1)<0) _exit(1);
         close(up[0]);close(up[1]);close(down[0]);close(down[1]);
         if(*config) execlp("ssh","ssh","-T","-oConnectTimeout=10","-oServerAliveInterval=5","-oServerAliveCountMax=2","-F",config,"--",target,ssh_command(),(char *)NULL);

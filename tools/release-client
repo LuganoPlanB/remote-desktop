@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Stage a portable console client with matching source and notices."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import zipfile
+
+root = Path(__file__).resolve().parents[1]
+version = (root / 'VERSION').read_text().strip()
+if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+    raise ValueError('invalid version')
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('platform', choices=['windows', 'macos'])
+parser.add_argument('arch', choices=['x86_64', 'arm64'])
+parser.add_argument('--linux-release', type=Path, help='extracted Linux release for macOS')
+args = parser.parse_args()
+windows = args.platform == 'windows'
+if windows == bool(args.linux_release):
+    parser.error('--linux-release is required only for macOS')
+target = f'{args.platform}-{args.arch}'
+build = root / 'build' / ('windows' if target == 'windows-x86_64' else target)
+client = build / 'viewer' / ('ssh-wayremote.exe' if windows else 'ssh-wayremote')
+delivery = (args.linux_release or root / 'build/client/viewer') / 'delivery'
+info = json.loads((delivery / 'manifest.json').read_text())
+source = delivery / 'corresponding-source.tar.gz'
+if info['version'] != version or info['source_archive_sha256'] != hashlib.sha256(source.read_bytes()).hexdigest():
+    raise ValueError('build the matching native client first')
+if not windows:
+    subprocess.run(['codesign', '--force', '--sign', '-', client], check=True)
+out = build / 'package'
+out.mkdir(parents=True, exist_ok=True)
+archive = out / f'ssh-wayremote-v{version}-{target}.zip'
+with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as package:
+    package.write(client, client.name)
+    package.write(root / 'docs' / f'{args.platform}.md', 'README.md')
+    package.write(source, 'corresponding-source.tar.gz')
+    if windows:
+        notice = os.environ.get('MINGW_NOTICE', '/usr/share/doc/mingw-w64-x86-64-dev/copyright')
+        package.write(notice, 'notices/mingw-w64-COPYRIGHT')
+        if args.arch == 'arm64':
+            package.write(os.environ['LLVM_NOTICE'], 'notices/llvm-LICENSE.txt')
+    for path in sorted(info['source_files']):
+        if path.startswith('notices/') and '..' not in Path(path).parts:
+            package.write(delivery / path, path)
+digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+(out / f'SHA256SUMS.{target}').write_text(f'{digest}  {archive.name}\n')
+print(archive)

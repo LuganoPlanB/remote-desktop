@@ -16,15 +16,38 @@ is `g++-mingw-w64-x86-64-posix`. Then run the following commands.
 
 ```sh
 python3 tools/build-client --offline --windows --host-build-dir build/host-build
-tools/release-windows
+tools/release-client windows x86_64
 ```
 
 The executable is `build/windows/viewer/ssh-wayremote.exe`. The portable ZIP
 in `build/windows/package/` includes the source and notices. Set `MINGW_NOTICE`
 to the MinGW-w64 copyright file if using a custom toolchain prefix.
-CI checks this executable on Windows with OpenSSH and a loopback Paramiko
-test server. Paramiko is only needed for the test. See [Windows](docs/windows.md)
-for use from PowerShell.
+For Windows on Arm, put the UCRT LLVM-MinGW toolchain's `bin` first on
+PATH. Use the archive and SHA-256 pinned in `.github/workflows/check.yml`.
+Set `LLVM_NOTICE` to its `LICENSE.TXT` and keep the MinGW-w64 notice above.
+
+```sh
+python3 tools/build-client --offline --windows-arm64 --host-build-dir build/host-build
+tools/release-client windows arm64
+```
+
+For [macOS](docs/macos.md), use a native Intel or Apple silicon Mac running
+macOS 15 or newer with Xcode command line tools, Python 3.13, Ninja and CMake.
+Verify and extract the Linux x86-64 client tarball from the same commit and
+release. Use its matching corresponding source tree, including VERSION.
+The build checks the host against the Linux inventory before embedding it.
+SDL is statically linked and zlib comes from macOS.
+
+```sh
+linux="../ssh-wayremote-v$(cat VERSION)-linux-x86_64"
+python3 tools/build-client --macos "$linux"
+tools/release-client macos "$(uname -m)" --linux-release "$linux"
+```
+
+The new ZIPs are in `build/windows-arm64/package/` and
+`build/macos-ARCH/package/`. CI checks each package with OpenSSH and a
+loopback Paramiko test server on its native platform. Paramiko is a test
+dependency only. See [Windows](docs/windows.md) for PowerShell examples.
 
 The first two commands may download pinned archives. `--offline` makes their
 cache requirement explicit. The optional foot command only populates verified

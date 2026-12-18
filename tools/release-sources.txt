@@ -16,6 +16,7 @@ notices/xcb-proto-COPYING
 notices/xcb-util-wm-COPYING
 notices/xorgproto-COPYING
 tools/release-host
-tests/windows-cli.py
+tests/portable-cli.py
 docs/windows.md
-tools/release-windows
+tools/release-client
+docs/macos.md
