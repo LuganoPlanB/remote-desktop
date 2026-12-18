@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "ssh.h"
-#include "payload.h"
-#include "ssh-bootstrap.h"
 #include "../common/protocol.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -19,7 +17,9 @@ static long long now_ms(void) {
     struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
     return (long long)t.tv_sec*1000+t.tv_nsec/1000000;
 }
-static int io(int fd,void *data,size_t size,bool writing,long long deadline) {
+struct ssh_io { int input, output; };
+int ssh_transfer(struct ssh_io *io, void *data, size_t size, bool writing, long long deadline) {
+    int fd=writing?io->input:io->output;
     size_t done=0;
     while(done<size) {
         long long remaining=deadline-now_ms();if(remaining<=0) return 1;
@@ -34,15 +34,6 @@ static int io(int fd,void *data,size_t size,bool writing,long long deadline) {
     }
     return 0;
 }
-static int line(int fd,char text[512],long long deadline) {
-    for(unsigned i=0;i<511;i++) {
-        if(io(fd,text+i,1,false,deadline)) return 1;
-        if(text[i]=='\n') {text[i]=0;return 0;}
-        if((unsigned char)text[i]<32 || (unsigned char)text[i]>126) return 1;
-    }
-    return 1;
-}
-static int put(int fd,const char *s,long long deadline) {return io(fd,(void *)s,strlen(s),true,deadline);}
 static int settle(pid_t pid,int *status,bool terminate) {
     if(terminate) kill(pid,SIGTERM);
     long long deadline=now_ms()+2000;
@@ -53,27 +44,6 @@ static int settle(pid_t pid,int *status,bool terminate) {
     }
     kill(pid,SIGKILL);while(waitpid(pid,status,0)<0 && errno==EINTR) {}
     return 1;
-}
-static int arguments(int fd,const char *verb,int argc,char **argv,long long deadline) {
-    char header[100];snprintf(header,sizeof(header),"SWRARGS/1 %s %d\n",verb,argc);
-    if(put(fd,header,deadline)) return 1;
-    static const char digits[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    size_t total=4;
-    for(int i=0;i<argc;i++) {
-        size_t n=strlen(argv[i]);if(n>65528 || total>65532-4-n) return 1;total+=4+n;
-        char *encoded=malloc((n+2)/3*4+32);if(!encoded) return 1;
-        size_t offset=(size_t)sprintf(encoded,"%zu ",n);
-        for(size_t j=0;j<n;j+=3) {
-            unsigned x=(unsigned char)argv[i][j]<<16;
-            if(j+1<n) x|=(unsigned char)argv[i][j+1]<<8;
-            if(j+2<n) x|=(unsigned char)argv[i][j+2];
-            encoded[offset++]=digits[x>>18];encoded[offset++]=digits[(x>>12)&63];
-            encoded[offset++]=j+1<n?digits[(x>>6)&63]:'=';encoded[offset++]=j+2<n?digits[x&63]:'=';
-        }
-        encoded[offset++]='\n';encoded[offset]=0;
-        int error=put(fd,encoded,deadline);free(encoded);if(error) return 1;
-    }
-    return 0;
 }
 static int proxy(pid_t pid,int input,int output,bool interactive) {
     unsigned char up[65536],down[65536];size_t nu=0,nd=0;
@@ -125,31 +95,17 @@ int ssh_relay(int argc,char **argv) {
         if(prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid()!=parent) _exit(1);
         if(dup2(up[0],0)<0 || dup2(down[1],1)<0) _exit(1);
         close(up[0]);close(up[1]);close(down[0]);close(down[1]);
-        if(*config) execlp("ssh","ssh","-T","-oConnectTimeout=10","-oServerAliveInterval=5","-oServerAliveCountMax=2","-F",config,"--",target,ssh_bootstrap,(char *)NULL);
-        else execlp("ssh","ssh","-T","-oConnectTimeout=10","-oServerAliveInterval=5","-oServerAliveCountMax=2","--",target,ssh_bootstrap,(char *)NULL);
+        if(*config) execlp("ssh","ssh","-T","-oConnectTimeout=10","-oServerAliveInterval=5","-oServerAliveCountMax=2","-F",config,"--",target,ssh_command(),(char *)NULL);
+        else execlp("ssh","ssh","-T","-oConnectTimeout=10","-oServerAliveInterval=5","-oServerAliveCountMax=2","--",target,ssh_command(),(char *)NULL);
         perror("ssh");_exit(WR_ERROR);
     }
     close(up[0]);close(down[1]);if(pid<0){close(up[1]);close(down[0]);return WR_ERROR;}
     fcntl(up[1],F_SETFL,O_NONBLOCK);fcntl(down[0],F_SETFL,O_NONBLOCK);
-    long long deadline=now_ms()+40000;char response[512];unsigned noise=0;unsigned char *payload=NULL;size_t size;const char *digest;
-    do {
-        if(line(down[0],response,deadline)) goto fail;
-        if(!strncmp(response,"SWRBOOT/",8)) break;
-        noise+=(unsigned)strlen(response)+1;if(noise>4096) goto fail;
-        fprintf(stderr,"remote startup: %s\n",response);
-    } while(1);
-    if(strcmp(response,"SWRBOOT/1 Linux x86_64")) {fprintf(stderr,"unsupported remote platform: %s\n",response);goto fail;}
-    if(payload_unpack(&payload,&size,&digest)) goto fail;
-    char header[128];snprintf(header,sizeof(header),"SWRPAYLOAD/1 %s %zu\n",digest,size);
-    if(put(up[1],header,deadline) || line(down[0],response,deadline)) goto fail;
-    if(!strcmp(response,"SWRBOOT/1 upload")) {
-        if(io(up[1],payload,size,true,deadline)) goto fail;
-    } else if(strcmp(response,"SWRBOOT/1 cached")) goto fail;
-    free(payload);payload=NULL;
-    if(line(down[0],response,deadline) || strcmp(response,"SWRBOOT/1 staged") ||
-       arguments(up[1],verb,count,app,deadline) || line(down[0],response,deadline) || strcmp(response,"SWRBOOT/1 run")) goto fail;
+    struct ssh_io channel={up[1],down[0]};
+    int error=ssh_setup(&channel,verb,count,app,now_ms()+40000);
+    if(error) {
+        close(up[1]);close(down[0]);int status;settle(pid,&status,true);
+        return error;
+    }
     return proxy(pid,up[1],down[0],!strcmp(verb,"connect") || !strcmp(verb,"attach"));
-fail:
-    free(payload);close(up[1]);close(down[0]);int status;settle(pid,&status,true);
-    fprintf(stderr,"SSH setup/confirmation failed; desktop state may be uncertain\n");return WR_ERROR;
 }

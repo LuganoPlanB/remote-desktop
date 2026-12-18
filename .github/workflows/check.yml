@@ -87,7 +87,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential python3 meson ninja-build cmake pkg-config ccache m4 \
+            build-essential python3 meson ninja-build cmake pkg-config ccache m4 g++-mingw-w64-x86-64-posix \
             libexpat1-dev zlib1g-dev libx11-dev libxext-dev libxrandr-dev \
             libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev \
             libxtst-dev xvfb xwayland x11-xkb-utils xkb-data libegl1 libegl-mesa0 \
@@ -127,6 +127,14 @@ jobs:
           tools/release-linux
           tools/release-host "$TARGET" "$(cat build/last-deps.txt)"
 
+      - name: Cross-compile the Windows console client with the tested Linux payload
+        if: matrix.target == 'x86_64'
+        shell: bash
+        run: |
+          python3 tools/build-client --offline --windows 2>&1 | tee build/windows-build.log
+          tools/release-windows
+          cp build/windows/package/* build/release/
+
       - name: Cross-compile offline and check the standalone host under QEMU
         if: matrix.target != 'x86_64'
         shell: bash
@@ -145,14 +153,46 @@ jobs:
           retention-days: 7
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: needs.version.outputs.tag != ''
+        if: matrix.target == 'x86_64' || needs.version.outputs.tag != ''
         with:
           name: linux-${{ matrix.target }}
           path: build/release/*
           if-no-files-found: error
 
-  publish:
+  windows:
     needs: [version, test]
+    runs-on: windows-2025
+    timeout-minutes: 10
+    env:
+      VERSION_NUMBER: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: linux-x86_64
+          path: candidate
+      - name: Check packaged CLI and SSH transport on native Windows
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32\OpenSSH;$env:PATH"
+          (Get-Command ssh.exe).Source
+          ssh.exe -V
+          python -m pip install --disable-pip-version-check paramiko==4.0.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Content VERSION $env:VERSION_NUMBER -Encoding ascii
+          $zip = "candidate/ssh-wayremote-v$env:VERSION_NUMBER-windows-x86_64.zip"
+          Expand-Archive -LiteralPath $zip -DestinationPath "Windows CLI"
+          python tests/windows-cli.py "Windows CLI/ssh-wayremote.exe" "candidate/ssh-wayremote-host-v$env:VERSION_NUMBER-linux-x86_64"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-x86_64
+          path: Windows CLI/
+          if-no-files-found: error
+
+  publish:
+    needs: [version, test, windows]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.tag != ''
     permissions:
       contents: write
@@ -175,7 +215,8 @@ jobs:
             hosts+=("$host")
             cat "SHA256SUMS.$target" >> SHA256SUMS
           done
+          cat SHA256SUMS.windows >> SHA256SUMS
           sha256sum -c SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "ssh-wayremote $TAG" --generate-notes \
-            "ssh-wayremote-$TAG-linux-x86_64.tar.gz" "ssh-wayremote-$TAG-source.tar.gz" "${hosts[@]}" SHA256SUMS
+            "ssh-wayremote-$TAG-linux-x86_64.tar.gz" "ssh-wayremote-$TAG-source.tar.gz" "ssh-wayremote-$TAG-windows-x86_64.zip" "${hosts[@]}" SHA256SUMS

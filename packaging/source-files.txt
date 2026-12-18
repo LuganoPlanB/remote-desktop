@@ -12,8 +12,12 @@ client/input.h
 client/main.c
 client/payload.c
 client/payload.h
+client/posix.c
+client/ssh-setup.c
 client/ssh.c
 client/ssh.h
+client/transport.h
+client/windows.c
 client/vendor/ssh-desktop/provenance.json
 client/vendor/ssh-desktop/sixel/palette.c
 client/vendor/ssh-desktop/sixel/palette.h
