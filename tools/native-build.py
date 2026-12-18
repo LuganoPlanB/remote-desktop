@@ -8,8 +8,11 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,6 +63,29 @@ def extract_source(archive, target, archive_digest):
         marker.write_text(json.dumps(identity) + '\n')
 
 
+def fetch_archive(archive, url, digest):
+    """Retry transient network failures, publishing only verified archives."""
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(1, 4):
+        try:
+            with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
+                temporary = Path(directory) / archive.name
+                with urllib.request.urlopen(url, timeout=60) as response, temporary.open('wb') as output:
+                    shutil.copyfileobj(response, output)
+                if hashlib.sha256(temporary.read_bytes()).hexdigest() != digest:
+                    raise RuntimeError(f'source digest mismatch: {archive}')
+                temporary.replace(archive)
+                return
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            cause = getattr(error, 'reason', error)
+            transient = (isinstance(cause, (TimeoutError, ConnectionError)) or
+                         getattr(error, 'code', None) in (408, 429, 500, 502, 503, 504))
+            print(f'{archive.name}: download attempt {attempt}/3 failed: {error}', file=sys.stderr)
+            if not transient or attempt == 3:
+                raise
+            time.sleep(2 ** (attempt - 1))
+
+
 def sources(cache, dest, offline):
     result = {}
     for row in json.loads((ROOT / 'tools/sources.json').read_text()):
@@ -67,16 +93,8 @@ def sources(cache, dest, offline):
         if not archive.exists():
             if offline:
                 raise RuntimeError(f'offline source missing: {archive}')
-            cache.mkdir(parents=True, exist_ok=True)
-            temporary = archive.with_suffix('.download')
-            try:
-                with urllib.request.urlopen(row['url'], timeout=60) as response:
-                    with temporary.open('wb') as output:
-                        shutil.copyfileobj(response, output)
-                temporary.rename(archive)
-            finally:
-                temporary.unlink(missing_ok=True)
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != row['sha256']:
+            fetch_archive(archive, row['url'], row['sha256'])
+        elif hashlib.sha256(archive.read_bytes()).hexdigest() != row['sha256']:
             raise RuntimeError(f'source digest mismatch: {archive}')
         target = dest / (row['name'] + '-' + row['version'])
         extract_source(archive, target, row['sha256'])

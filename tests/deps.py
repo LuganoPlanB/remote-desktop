@@ -1,4 +1,5 @@
 """Build provenance and dependency isolation checks against a fresh build."""
+import hashlib
 import importlib.util
 import io
 import json
@@ -10,6 +11,8 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
@@ -154,6 +157,44 @@ class Dependencies(unittest.TestCase):
 
     def test_target_isolation(self):
         audit(BUILD / 'target')
+
+    def download_fixture(self, directory, body):
+        root = Path(directory)
+        (root / 'tools').mkdir()
+        row = dict(name='demo', version='1', file='demo.tar', url='https://example.invalid/demo.tar',
+                   sha256=hashlib.sha256(body).hexdigest())
+        (root / 'tools/sources.json').write_text(json.dumps([row]))
+        return root
+
+    def test_download_retries_timeout(self):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w') as archive:
+            archive.addfile(tarfile.TarInfo('demo/file'))
+        with tempfile.TemporaryDirectory(dir=BUILD) as directory:
+            root = self.download_fixture(directory, data.getvalue())
+            failures = [urllib.error.URLError(TimeoutError('timed out')), io.BytesIO(data.getvalue())]
+            with mock.patch.object(builder, 'ROOT', root), mock.patch('time.sleep'), \
+                    mock.patch('urllib.request.urlopen', side_effect=failures) as fetch:
+                paths = builder.sources(root / 'cache', root / 'src', False)
+                self.assertEqual(fetch.call_count, 2)
+                self.assertTrue((paths['demo'] / 'file').is_file())
+                builder.sources(root / 'cache', root / 'src', True)
+                self.assertEqual(fetch.call_count, 2)
+
+    def test_download_failures_do_not_poison_cache(self):
+        for failure, error, attempts in [
+                (urllib.error.URLError(TimeoutError()), urllib.error.URLError, 3),
+                (urllib.error.HTTPError('url', 503, 'unavailable', {}, None), urllib.error.HTTPError, 3),
+                (urllib.error.HTTPError('url', 404, 'missing', {}, None), urllib.error.HTTPError, 1),
+                (io.BytesIO(b'corrupt'), RuntimeError, 1)]:
+            with self.subTest(error=error), tempfile.TemporaryDirectory(dir=BUILD) as directory:
+                root = self.download_fixture(directory, b'expected')
+                with mock.patch.object(builder, 'ROOT', root), mock.patch('time.sleep'), \
+                        mock.patch('urllib.request.urlopen', side_effect=[failure] * 3) as fetch:
+                    with self.assertRaises(error):
+                        builder.sources(root / 'cache', root / 'src', False)
+                    self.assertEqual(fetch.call_count, attempts)
+                    self.assertEqual(list((root / 'cache').iterdir()), [])
 
     def test_bad_digest_rejected(self):
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:

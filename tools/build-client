@@ -8,9 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import importlib.util
-import urllib.request
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('builder', ROOT/'tools/native-build.py')
 builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
@@ -33,18 +31,8 @@ pin={'version':'3.4.18','file':'SDL3-3.4.18.tar.gz',
 archive=ROOT/'source-cache'/pin['file']
 if not archive.exists():
     if args.offline: raise RuntimeError(f'offline SDL source missing: {archive}')
-    archive.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=archive.parent,delete=False) as output:
-        temporary=Path(output.name)
-        try:
-            with urllib.request.urlopen(pin['url'],timeout=60) as response:
-                shutil.copyfileobj(response,output)
-            output.close()
-            if hashlib.sha256(temporary.read_bytes()).hexdigest()!=pin['sha256']: raise RuntimeError('SDL digest mismatch')
-            temporary.replace(archive)
-        finally:
-            temporary.unlink(missing_ok=True)
-if hashlib.sha256(archive.read_bytes()).hexdigest()!=pin['sha256']: raise RuntimeError('SDL digest mismatch')
+    builder.fetch_archive(archive,pin['url'],pin['sha256'])
+elif hashlib.sha256(archive.read_bytes()).hexdigest()!=pin['sha256']: raise RuntimeError('SDL digest mismatch')
 if args.fetch_only: sys.exit(0)
 source=build/'SDL3';builder.extract_source(archive,source,pin['sha256'])
 env=os.environ.copy()

@@ -110,7 +110,7 @@ x86-64 toolchain in a fresh shell.
 ```sh
 tools/build-host                 # populate source-cache, then build
 tools/build-host --offline       # verify all cached archives and build
-tools/check deps                 # fresh offline build and sixteen checks
+tools/check deps                 # fresh offline build and dependency checks
 tools/check static               # last dependency build, six static/runtime checks
 tools/check scene                # real wl_shm/xdg-shell clients, six integration checks
 tools/check windows              # application lifecycle, three integration checks
