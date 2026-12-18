@@ -27,9 +27,13 @@ exec 9>"$dir/deploy.lock"
 flock -w 20 9 || fail 'deployment lock timeout'
 exe=$dir/host-@WR_VERSION@-$digest
 tmp=
+staging=
 # Invoked indirectly by the EXIT trap.
 # shellcheck disable=SC2317
-cleanup() { if [ -n "$tmp" ]; then rm -f -- "$tmp"; fi; }
+cleanup() {
+    if [ -n "$tmp" ]; then rm -f -- "$tmp"; fi
+    if [ -n "$staging" ]; then rm -rf -- "$staging"; fi
+}
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM PIPE
 verify() {
@@ -85,6 +89,48 @@ if [ "$status" = 0 ] && [ "$observed" != 'WAYREMOTE/1 absent' ]; then
     [ "$running" = "$digest" ] || fail 'desktop version mismatch: use the matching client to attach or stop it'
 elif [ "$status" != 0 ]; then
     fail 'desktop discovery/version mismatch: use the matching client; no desktop was changed'
+fi
+# Negotiate a second payload only for a new default desktop or a bare foot.
+verify_foot() (
+    [ ! -L "$1" ] && [ -d "$1" ] && [ "$(stat -c %u:%a "$1")" = "$uid:700" ] || exit 1
+    cd "$1" || exit 1
+    for f in SHA256SUMS run-foot foot fonts fonts/DejaVuSansMono.ttf fonts.conf; do
+        [ ! -L "$f" ] || exit 1
+    done
+    [ -x ./run-foot ] && [ -x ./foot ] || exit 1
+    found=$(sha256sum SHA256SUMS) || exit 1
+    [ "${found%% *}" = "$manifest" ] && sha256sum --status -c SHA256SUMS
+)
+case "$verb:$observed" in
+    'connect:WAYREMOTE/1 absent'|'start:WAYREMOTE/1 absent')
+        if [ "$#" = 0 ]; then set -- foot; fi ;;
+esac
+if [ "$#" = 1 ] && [ "$1" = foot ] && ! command -v foot >/dev/null 2>&1 &&
+   { [ "$verb" = exec ] || [ "$observed" = 'WAYREMOTE/1 absent' ]; }; then
+    printf 'SWRBOOT/1 foot\n'
+    IFS=' ' read -r magic fdigest fsize manifest || exit 1
+    [ "$magic" = SWRFOOT/1 ] || fail 'invalid foot envelope'
+    [ "${#fdigest}" = 64 ] || fail 'invalid foot digest'
+    [ "${#manifest}" = 64 ] || fail 'invalid foot manifest'
+    case "$fdigest$manifest" in *[!0-9a-f]*) fail 'invalid foot digest';; esac
+    case "$fsize" in ''|*[!0-9]*) fail 'invalid foot size';; esac
+    [ "$fsize" -gt 0 ] || fail 'invalid foot size'
+    [ "$fsize" -le 16777216 ] || fail 'invalid foot size'
+    terminal=$dir/foot-$fdigest
+    if [ -e "$terminal" ] || [ -L "$terminal" ]; then
+        verify_foot "$terminal" || fail 'cached foot verification failed'
+    else
+        tmp=$(mktemp "$dir/.upload.XXXXXXXXXX")
+        staging=$(mktemp -d "$dir/.foot.XXXXXXXXXX")
+        printf 'SWRBOOT/1 foot-upload\n'
+        timeout 25 dd bs=65536 count="$fsize" iflag=count_bytes,fullblock of="$tmp" status=none || fail 'foot upload interrupted'
+        (digest=$fdigest; size=$fsize; verify "$tmp") || fail 'uploaded foot verification failed'
+        tar -xzf "$tmp" --no-same-owner -C "$staging" || fail 'foot extraction failed'
+        rm -f -- "$tmp"; tmp=
+        verify_foot "$staging" || fail 'extracted foot verification failed'
+        mv -T -- "$staging" "$terminal"; staging=
+    fi
+    set -- "$terminal/run-foot"
 fi
 if [ "$locale_set" = x ]; then LC_ALL=$saved_locale; export LC_ALL; else unset LC_ALL; fi
 if [ "$verb" = connect ]; then

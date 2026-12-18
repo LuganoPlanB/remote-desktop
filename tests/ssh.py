@@ -118,15 +118,43 @@ SetEnv LANG=C.UTF-8
     def cli(self,*args,config=None):
         return run(CLIENT,'--ssh-config',config or self.config,*args)
 
-    def restart_with_path(self,path):
+    def restart_with_path(self,path,system=True):
         self.server.terminate();self.server.wait(timeout=5)
-        self.server_config.write_text(self.server_config.read_text().replace('SetEnv LANG=C.UTF-8',f'SetEnv LANG=C.UTF-8 PATH={path}:/usr/bin:/bin'))
+        search=str(path)+(':/usr/bin:/bin' if system else '')
+        self.server_config.write_text(self.server_config.read_text().replace('SetEnv LANG=C.UTF-8',f'SetEnv LANG=C.UTF-8 PATH={search}'))
         self.server=subprocess.Popen(['/usr/sbin/sshd','-D','-e','-f',self.server_config],stdout=self.server_log,stderr=subprocess.STDOUT)
         def listening():
             try:
                 with socket.create_connection(('127.0.0.1',self.port),.1):return True
             except OSError:return False
         self.wait(listening)
+
+    def restrict_to_bootstrap_tools(self):
+        # Exclude system foot even when installed on the CI runner.
+        tools=self.home/'bin';tools.mkdir()
+        for name in 'sh uname id mkdir stat sha256sum flock mktemp dd timeout tar gzip mv wc rm chmod base64 sleep cat'.split():
+            (tools/name).symlink_to(shutil.which(name))
+        self.restart_with_path(tools,system=False)
+
+    def test_corrupt_or_interrupted_terminal_never_published(self):
+        self.restrict_to_bootstrap_tools()
+        self.assertEqual(self.cli('status','fixture').returncode,0)
+        self.assertFalse(list(self.directory.glob('foot-*')))
+        data=(BUILD/'foot.tar.gz').read_bytes()
+        digest=hashlib.sha256(data).hexdigest()
+        # The last case passes the archive check but fails the file manifest.
+        for payload in (data[:4096], data[:-1]+bytes([data[-1]^1]), data):
+            child=self.bootstrap_for_digest(self.digest,HOST)
+            child.stdin.write(b'SWRARGS/1 start 0\n');child.stdin.flush()
+            self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 foot\n')
+            child.stdin.write(f'SWRFOOT/1 {digest} {len(data)} {"0"*64}\n'.encode());child.stdin.flush()
+            self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 foot-upload\n')
+            out,err=child.communicate(payload,timeout=30)
+            self.assertNotEqual(child.returncode,0,(out,err))
+            self.assertIn(b'foot verification failed',err)
+            for pattern in ('.upload.*','.foot.*','foot-*'):
+                self.assertFalse(list(self.directory.glob(pattern)))
+        self.assertEqual(run(HOST,'status').stdout,b'WAYREMOTE/1 absent\n')
 
     def test_first_upload_cache_hit_status_and_stop(self):
         result=self.cli('status','fixture')

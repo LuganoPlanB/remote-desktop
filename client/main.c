@@ -26,7 +26,8 @@ static void usage(void) {
          "--relay PATH with TARGET local injects an executable transport for local use.\n"
          "--payload-info prints the embedded host inventory; --extract-host NEW_PATH [OS CPU] verifies and extracts it.\n"
          "Default connect starts or attaches; start is detached; attach never creates.\n"
-         "Default application: foot. exec opens an additional application. status and start are headless.\n"
+         "Default app: foot (bundled over SSH if missing). exec adds an app. status and start are headless.\n"
+         "Alt+left drag: move. Alt+right drag: resize. Alt+Space: window menu.\n"
          "Close / Ctrl+Shift+D: detach. Ctrl+Shift+Q / terminal SIGINT: stop desktop.\n"
          "Exit: 0 success, 1 error, 2 usage, 3 absent, 4 busy, 5 stale, 6 protocol, 7 timeout, 8 uncertain stop.");
 }

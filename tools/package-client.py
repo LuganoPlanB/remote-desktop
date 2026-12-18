@@ -14,8 +14,12 @@ inventory = json.loads(subprocess.check_output([client.resolve(), '--payload-inf
 host = (build / 'host/ssh-wayremote-host').read_bytes()
 if inventory['sha256'] != hashlib.sha256(host).hexdigest() or inventory['size'] != len(host):
     raise ValueError('client payload differs from selected tested host; rebuild client')
+terminal = build / 'foot.tar.gz'
+if inventory['foot_sha256'] != hashlib.sha256(terminal.read_bytes()).hexdigest():
+    raise ValueError('client terminal differs from selected build')
 delivery = client.parent / 'delivery'
 delivery.mkdir(exist_ok=True)
+shutil.copyfile(terminal, delivery / terminal.name)
 paths = (ROOT / 'packaging/source-files.txt').read_text().splitlines()
 # Acceptance tooling is part of the corresponding source, including archive builds.
 paths += (ROOT / 'tools/release-sources.txt').read_text().splitlines()
@@ -23,7 +27,7 @@ paths += (ROOT / 'tools/release-sources.txt').read_text().splitlines()
 for relative in paths:
     if relative.startswith('notices/'):
         shutil.copyfile(ROOT / relative, delivery / relative)
-for name in ['sources.json', 'toolchain.json', 'musl.ini.in']:
+for name in ['sources.json', 'foot-sources.json', 'toolchain.json', 'musl.ini.in']:
     shutil.copyfile(ROOT / 'tools' / name, delivery / name)
 shutil.copyfile(build / 'build-inputs.json', delivery / 'build-inputs.json')
 inventory['client_sha256'] = hashlib.sha256(client.read_bytes()).hexdigest()

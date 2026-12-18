@@ -51,6 +51,13 @@ static void sha256(const unsigned char *p,size_t n,char hex[65]) {
     for(unsigned j=0;j<8;j++) snprintf(hex+j*8,9,"%08x",h[j]);
 }
 
+const unsigned char *payload_foot(size_t *size, const char **digest, const char **manifest) {
+    *size = sizeof(foot_payload);
+    *digest = foot_sha256;
+    *manifest = foot_manifest;
+    return foot_payload;
+}
+
 int payload_unpack(unsigned char **bytes,size_t *length,const char **expected) {
     if(!host_size || !sizeof(host_payload) || host_size>128ul*1024*1024) return 1;
     unsigned char *data=malloc(host_size);uLongf size=host_size;char digest[65];

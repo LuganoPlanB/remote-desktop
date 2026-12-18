@@ -63,7 +63,7 @@ class Reconnect(unittest.TestCase):
     cli=ssh.SSH.cli
     restart_with_path=ssh.SSH.restart_with_path
 
-    def setUp(self):
+    def setUp(self, *, bundled=False):
         ssh.SSH.setUp(self)
         self.observed=[];self.serial=0
         self.evidence=EVIDENCE/self._testMethodName;self.evidence.mkdir(exist_ok=True)
@@ -73,7 +73,10 @@ class Reconnect(unittest.TestCase):
         foot.write_text('#!/bin/sh\n'+('export LD_LIBRARY_PATH=/foot/lib/x86_64-linux-gnu\nexec /foot/bin/foot "$@"\n' if Path('/foot/bin/foot').exists() else 'exec /usr/bin/foot "$@"\n'))
         foot.chmod(0o700)
         self.server_config.write_text(self.server_config.read_text().replace('SetEnv LANG=C.UTF-8','SetEnv LANG=C.UTF-8 SSH_WAYREMOTE_TESTING=1'))
-        self.restart_with_path(self.helpers)
+        if bundled:
+            ssh.SSH.restrict_to_bootstrap_tools(self)
+        else:
+            self.restart_with_path(self.helpers)
         # Explicitly forbid hidden masters, PTYs, forwarding and keepalive channels.
         with self.config.open('a') as out:
             out.write(' ControlMaster no\n ControlPath none\n ControlPersist no\n RequestTTY no\n ClearAllForwardings yes\n')

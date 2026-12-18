@@ -58,6 +58,12 @@ notices/GPL-3
 notices/README.md
 notices/SDL3-LICENSE
 notices/bison-COPYING
+notices/expat-COPYING
+notices/fcft-LICENSE
+notices/fontconfig-COPYING
+notices/fonts-dejavu-mono-copyright
+notices/foot-LICENSE
+notices/freetype-FTL.TXT
 notices/libdrm-file-notices.txt
 notices/libffi-LICENSE
 notices/libffi-LICENSE-BUILDTOOLS
@@ -66,6 +72,7 @@ notices/musl-COPYRIGHT
 notices/pixman-COPYING
 notices/ssh-desktop-GPL-3.0
 notices/tinywl-LICENSE
+notices/tllist-LICENSE
 notices/wayland-COPYING
 notices/wayland-protocols-COPYING
 notices/wlroots-LICENSE
@@ -95,12 +102,14 @@ tests/wire-decoder.c
 tests/wire-tool.c
 tests/wire.py
 tools/build-client
+tools/build-foot.py
 tools/build-host
 tools/check
 tools/check.py
 tools/embed-host.py
 tools/embed-keymap.py
 tools/embed-script.py
+tools/foot-sources.json
 tools/keymap-source.json
 tools/keymap.c
 tools/musl.ini.in

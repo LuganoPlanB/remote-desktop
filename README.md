@@ -26,9 +26,10 @@ Keep the matching source and notices from `ssh-wayremote-vVERSION-source.tar.gz`
 or the viewer's `delivery/` directory when redistributing the binaries.
 See [BUILD.md](BUILD.md) to build from source.
 
-The host needs OpenSSH, GNU utilities, `flock`, foot (or another native Wayland
-app), fonts and a UTF-8 login locale. No remote build, GPU or existing desktop
-is needed. X11 applications use the host’s optional Xwayland automatically;
+The host needs OpenSSH, GNU utilities, `flock` and a UTF-8 login locale.
+The client prefers the remote `foot`. If it is missing, the client uploads
+a static copy with DejaVu Sans Mono on first use. Unpacking needs GNU `tar`
+and `gzip`. No remote build, GPU or existing desktop is needed. X11 applications use the host’s optional Xwayland automatically;
 native Wayland applications work without it. See the [operator guide](docs/operator.md) for precise prerequisites.
 
 Your host must retain user processes and `/tmp/ssh-wayremote-UID` after the last
@@ -79,7 +80,21 @@ SIGKILL destroys the session and no program can recover its state.
 
 The fixed desktop is 1280×720, scale 1, with US physical-key input, software
 pointer, mouse buttons and wheel. The viewer preserves aspect ratio at different
-window sizes and display scales. Alt+F1 cycles app focus. X11 apps use optional host Xwayland. No audio,
+window sizes and display scales. X11 apps use optional host Xwayland.
+
+| Action | Control inside the viewer |
+| --- | --- |
+| Focus a window | Click it or cycle with Alt+F1 |
+| Move | Drag the titlebar, or hold Alt and drag anywhere with the left button |
+| Resize | Drag a border, or hold Alt and drag with the right button |
+| Window menu | Right-click the foot titlebar or press Alt+Space |
+| Finish a menu move or resize | Move the pointer and click to finish, or press Escape to end the operation |
+
+The window menu offers Move, Resize and Close. Right-clicks inside an app go
+to that app. If your local desktop intercepts an Alt shortcut, use the
+titlebar or change the local binding.
+
+No audio,
 clipboard, live output resize, named sessions, takeover or ordinary SIXEL fallback.
 
 Run `tools/check all` with a populated source cache to build and execute every

@@ -14,7 +14,7 @@ spec=importlib.util.spec_from_file_location('builder', ROOT/'tools/native-build.
 builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--offline',action='store_true')
-parser.add_argument('--fetch-only', action='store_true', help='verify and cache SDL without compiling')
+parser.add_argument('--fetch-only', action='store_true', help='verify and cache client sources without compiling')
 parser.add_argument('--host-build-dir',type=Path)
 target=parser.add_mutually_exclusive_group()
 target.add_argument('--windows',action='store_true',help='cross-compile for Windows x64 with MinGW-w64')
@@ -33,18 +33,23 @@ if not archive.exists():
     if args.offline: raise RuntimeError(f'offline SDL source missing: {archive}')
     builder.fetch_archive(archive,pin['url'],pin['sha256'])
 elif hashlib.sha256(archive.read_bytes()).hexdigest()!=pin['sha256']: raise RuntimeError('SDL digest mismatch')
-if args.fetch_only: sys.exit(0)
+foot_command=[sys.executable, ROOT/'tools/build-foot.py', *(['--offline'] if args.offline else [])]
+if args.fetch_only:
+    if not args.macos:
+        subprocess.run(foot_command, check=True)
+    sys.exit(0)
 source=build/'SDL3';builder.extract_source(archive,source,pin['sha256'])
 env=os.environ.copy()
 def run(command): subprocess.run(list(map(str,command)),cwd=ROOT,env=env,check=True)
 def build_portable(build,options,host,client_options=(),sdl_options=()):
+    foot_archive=args.macos.resolve()/'delivery/foot.tar.gz' if args.macos else host_build/'foot.tar.gz'
     common=['-G','Ninja','-DCMAKE_BUILD_TYPE=Release',*options]
     run(['cmake','-S',source,'-B',build/'sdl',*common,*sdl_options,
          '-DSDL_SHARED=OFF','-DSDL_STATIC=ON','-DSDL_TESTS=OFF','-DSDL_EXAMPLES=OFF',
          '-DSDL_AUDIO=OFF','-DSDL_GPU=OFF','-DSDL_CAMERA=OFF','-DSDL_HAPTIC=OFF','-DSDL_JOYSTICK=OFF'])
     run(['cmake','--build',build/'sdl','--target','SDL3-static','--parallel','4'])
     run(['cmake','-S',ROOT/'client','-B',build/'viewer',*common,*client_options,
-         '-DWR_HOST_BINARY='+str(host),'-DSDL3_DIR='+str(build/'sdl')])
+         '-DWR_FOOT_ARCHIVE='+str(foot_archive),'-DWR_HOST_BINARY='+str(host),'-DSDL3_DIR='+str(build/'sdl')])
     run(['cmake','--build',build/'viewer','--target','ssh-wayremote','--parallel','4'])
 
 if args.macos:
@@ -60,6 +65,7 @@ selection=ROOT/'build/last-deps.txt'
 default_host=(ROOT/'build' if (ROOT/'build/build-inputs.json').exists() else ROOT/'build/host-build')
 host_build=(args.host_build_dir or (Path(selection.read_text().strip()) if selection.exists() else default_host)).resolve()
 run([ROOT/'tools/build-host',*(['--offline'] if args.offline else []),'--build-dir',host_build])
+run([*foot_command,'--host-build-dir',host_build])
 # Only embed the exact binary that passed the independent runtime/ELF gate.
 subprocess.run([sys.executable,ROOT/'tests/static.py'],cwd=ROOT,
                env=dict(env,SSH_WAYREMOTE_TEST_BUILD=str(host_build)),check=True,timeout=120)
@@ -82,6 +88,7 @@ run(['cmake','-S',source,'-B',build/'sdl','-DCMAKE_BUILD_TYPE=Release',
      '-DCMAKE_C_COMPILER_LAUNCHER='+('ccache' if shutil.which('ccache') else '')])
 run(['cmake','--build',build/'sdl','--parallel','4'])
 run(['cmake','-S',ROOT/'client','-B',build/'viewer','-DCMAKE_BUILD_TYPE=Release',
+     '-DWR_FOOT_ARCHIVE='+str(host_build/'foot.tar.gz'),
      '-DWR_HOST_BINARY='+str(host_build/'host/ssh-wayremote-host'),
      '-DSDL3_DIR='+str(build/'sdl'),
      '-DCMAKE_C_COMPILER_LAUNCHER='+('ccache' if shutil.which('ccache') else '')])

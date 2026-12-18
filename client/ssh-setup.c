@@ -51,14 +51,24 @@ int ssh_setup(struct ssh_io *channel, const char *verb, int count, char **app, l
     } while(1);
     if(strcmp(response,"SWRBOOT/1 Linux x86_64")) {fprintf(stderr,"unsupported remote platform: %s\n",response);goto fail;}
     if(payload_unpack(&payload,&size,&digest)) goto fail;
-    char header[128];snprintf(header,sizeof(header),"SWRPAYLOAD/1 %s %zu\n",digest,size);
+    char header[192];snprintf(header,sizeof(header),"SWRPAYLOAD/1 %s %zu\n",digest,size);
     if(put(channel,header,deadline) || line(channel,response,deadline)) goto fail;
     if(!strcmp(response,"SWRBOOT/1 upload")) {
         if(ssh_transfer(channel,payload,size,true,deadline)) goto fail;
     } else if(strcmp(response,"SWRBOOT/1 cached")) goto fail;
     free(payload);payload=NULL;
     if(line(channel,response,deadline) || strcmp(response,"SWRBOOT/1 staged") ||
-       arguments(channel,verb,count,app,deadline) || line(channel,response,deadline) || strcmp(response,"SWRBOOT/1 run")) goto fail;
+       arguments(channel,verb,count,app,deadline) || line(channel,response,deadline)) goto fail;
+    if(!strcmp(response,"SWRBOOT/1 foot")) {
+        const char *manifest;
+        const unsigned char *foot=payload_foot(&size,&digest,&manifest);
+        snprintf(header,sizeof(header),"SWRFOOT/1 %s %zu %s\n",digest,size,manifest);
+        if(put(channel,header,deadline) || line(channel,response,deadline)) goto fail;
+        if(!strcmp(response,"SWRBOOT/1 foot-upload")) {
+            if(ssh_transfer(channel,(void *)foot,size,true,deadline) || line(channel,response,deadline)) goto fail;
+        }
+    }
+    if(strcmp(response,"SWRBOOT/1 run")) goto fail;
     return WR_OK;
 fail:
     free(payload);

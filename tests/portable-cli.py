@@ -1,6 +1,8 @@
 """Run the packaged console client with real OpenSSH against a loopback protocol fixture."""
 import base64
 import hashlib
+import io
+import tarfile
 import json
 import os
 from pathlib import Path
@@ -129,11 +131,32 @@ class PortableCLI(unittest.TestCase):
         for arg in args:
             raw = arg.encode()
             self.assertEqual(stream.readline(), str(len(raw)).encode() + b' ' + base64.b64encode(raw) + b'\n')
+        if args == ('foot',):
+            channel.sendall(b'SWRBOOT/1 foot\n')
+            magic, digest, size, manifest = stream.readline().split()
+            self.assertEqual(magic, b'SWRFOOT/1')
+            self.assertTrue(0 < int(size) <= 16777216)
+            channel.sendall(b'SWRBOOT/1 foot-upload\n')
+            data = stream.read(int(size))
+            self.assertEqual(hashlib.sha256(data).hexdigest().encode(), digest)
+            with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
+                sums = archive.extractfile('SHA256SUMS').read()
+                self.assertEqual(hashlib.sha256(sums).hexdigest().encode(), manifest)
+                self.assertIn(b'  foot\n', sums)
+                self.assertIn(b'  fonts/DejaVuSansMono.ttf\n', sums)
         channel.sendall(b'SWRBOOT/1 run\n')
         return child, channel, stream
 
     def test_ssh_upload_and_literal_arguments(self):
         child, channel, _ = self.session('exec', 'app', '', 'line\n\n', 'snow 雪', 'a "b" & c\\', '-x')
+        channel.sendall(b'EXEC pid=123\n')
+        channel.send_exit_status(0)
+        channel.close()
+        out, err = child.communicate(timeout=10)
+        self.assertEqual((child.returncode, out), (0, b'EXEC pid=123\n'), err)
+
+    def test_terminal_upload(self):
+        child, channel, _ = self.session('exec', 'foot')
         channel.sendall(b'EXEC pid=123\n')
         channel.send_exit_status(0)
         channel.close()

@@ -6,7 +6,7 @@ texts here apply to the components identified below. The desktop scene and
 listener structure adapts TinyWL from wlroots 0.20.3, commit
 `4748d7d6088bf598e8f0858f128b9d2c99f3f6e0`, `tinywl/tinywl.c` (CC0;
 see `tinywl-LICENSE`). Dependency sources are
-unmodified and pinned by URL and SHA-256 in `tools/sources.json`; the same
+unmodified and pinned by URL and SHA-256 in `tools/sources.json` and `tools/foot-sources.json`; the same
 archives populate the offline source cache. Redistributors should retain this
 directory and make the matching source archives available with their build.
 
@@ -22,6 +22,11 @@ directory and make the matching source archives available with their build.
 | zlib 1.3.1 | static target | zlib license, zlib-LICENSE and zlib-README |
 | Xau 1.0.12, XCB 1.17.0, xcb-util-wm 0.4.2 | static X11 window manager dependencies | permissive licenses, xau-COPYING, xcb-COPYING, xcb-util-wm-COPYING |
 | xorgproto 2024.1, xcb-proto 1.17.0 | build protocol definitions | component permissive terms, xorgproto-COPYING, xcb-proto-COPYING |
+| foot 1.21.0, fcft 3.3.1, tllist 1.1.0 | bundled terminal | MIT, foot-LICENSE, fcft-LICENSE, tllist-LICENSE |
+| FreeType 2.13.3 | font rendering | FreeType License, freetype-FTL.TXT. Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All rights reserved. |
+| Fontconfig 2.15.0, Expat 2.7.1 | font selection and configuration | fontconfig-COPYING, expat-COPYING |
+| DejaVu Sans Mono 2.37 | bundled terminal font | fonts-dejavu-mono-copyright |
+| GNU gperf 3.1 | native build tool only | GPL v3+, GPL-3 |
 | Bison 3.8.2 | native build tool only | GPL v3+, bison-COPYING; generated parsers carry upstream skeleton exception notices |
 | musl 1.2.5 | toolchain target runtime | MIT and component terms, musl-COPYRIGHT |
 | GCC 15.1.0 libgcc | toolchain target runtime | GPL v3 with Runtime Library Exception, GPL-3 and GCC-COPYING.RUNTIME |

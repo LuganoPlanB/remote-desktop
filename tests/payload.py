@@ -41,6 +41,10 @@ class Payload(unittest.TestCase):
         self.assertEqual(run(CLIENT, '--version').stdout.decode().split()[1], version)
         self.assertIn('version=' + version, run(HOST, '--version').stdout.decode().split())
         self.assertEqual(info['size'], HOST.stat().st_size)
+        terminal=(BUILD/'foot.tar.gz').read_bytes()
+        self.assertEqual(info['foot_sha256'], hashlib.sha256(terminal).hexdigest())
+        self.assertEqual((CLIENT.parent/'delivery/foot.tar.gz').read_bytes(),terminal)
+        self.assertIn(terminal,CLIENT.read_bytes())
         self.assertEqual(info['sha256'], hashlib.sha256(HOST.read_bytes()).hexdigest())
         relocated = self.root / 'client'
         shutil.copyfile(CLIENT, relocated); relocated.chmod(0o700)
@@ -85,7 +89,7 @@ class Payload(unittest.TestCase):
 
     def test_missing_and_dynamic_payload_rejected(self):
         for binary in [self.root / 'missing', Path('/bin/true')]:
-            result = run('python3', ROOT/'tools/embed-host.py', binary, self.root/'header')
+            result = run('python3', ROOT/'tools/embed-host.py', binary, self.root/'header', BUILD/'foot.tar.gz')
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((self.root/'header').exists())
         result = run('cmake', '-S', ROOT/'client', '-B', self.root/'cmake',
@@ -113,6 +117,7 @@ class Payload(unittest.TestCase):
         output=fixture/'build'
         for command in [('cmake','-S',ROOT/'client','-B',output,
                          '-DSDL3_DIR='+str(ROOT/'build/client/sdl'),'-DWR_HOST_BINARY='+str(host),
+                         '-DWR_FOOT_ARCHIVE='+str(BUILD/'foot.tar.gz'),
                          '-DCMAKE_C_COMPILER_LAUNCHER=ccache'),
                         ('cmake','--build',output,'--target','ssh-wayremote','--parallel','4')]:
             result=run(*command);self.assertEqual(result.returncode,0,result.stderr)
