@@ -15,5 +15,7 @@ client=$stage/$name/ssh-wayremote
 cmp "$stage/$name/ssh-wayremote-host" "$(cat build/last-deps.txt)/host/ssh-wayremote-host"
 mkdir -p build/release
 tar -C "$stage" -czf "build/release/$name.tar.gz" "$name"
+source_name=ssh-wayremote-v$version-source.tar.gz
+cp "$stage/$name/delivery/corresponding-source.tar.gz" "build/release/$source_name"
 cd build/release
-sha256sum "$name.tar.gz" > SHA256SUMS
+sha256sum "$name.tar.gz" "$source_name" > SHA256SUMS

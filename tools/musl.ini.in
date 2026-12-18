@@ -1,17 +1,17 @@
 [binaries]
 c = @CC@
-ar = '/opt/dyne/gcc-musl/bin/x86_64-linux-musl-ar'
-strip = '/opt/dyne/gcc-musl/bin/x86_64-linux-musl-strip'
+ar = '@BIN_PREFIX@-ar'
+strip = '@BIN_PREFIX@-strip'
 pkg-config = '/usr/bin/pkg-config'
 
 [host_machine]
 system = 'linux'
-cpu_family = 'x86_64'
-cpu = 'x86_64'
+cpu_family = '@CPU@'
+cpu = '@CPU@'
 endian = 'little'
 
 [properties]
-needs_exe_wrapper = false
+needs_exe_wrapper = @WRAPPER@
 pkg_config_libdir = @PKG_CONFIG_LIBDIR@
 
 [built-in options]

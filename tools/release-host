@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Check the exact static executable before staging it for GitHub Releases."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+# ELF class, e_machine, user-mode emulator. arm_hf also requires EF_ARM_ABI_FLOAT_HARD.
+TARGETS = {
+    'x86_64': (2, 62, None),
+    'arm_hf': (1, 40, 'qemu-arm'),
+    'arm_64': (2, 183, 'qemu-aarch64'),
+    'riscv_64': (2, 243, 'qemu-riscv64'),
+}
+
+
+def verify(host, target, version):
+    elf_class, machine, emulator = TARGETS[target]
+    data = host.read_bytes()
+    if (len(data) < 64 or data[:6] != b'\x7fELF' + bytes([elf_class, 1]) or
+            struct.unpack_from('<H', data, 18)[0] != machine):
+        raise ValueError(f'wrong ELF target for {target}')
+    if target == 'arm_hf' and not struct.unpack_from('<I', data, 36)[0] & 0x400:
+        raise ValueError('ARM hard-float ABI required')
+    headers = subprocess.check_output(['readelf', '-l', '-d', host], text=True)
+    if 'INTERP' in headers or '(NEEDED)' in headers:
+        raise ValueError('host must be statically linked')
+    runner = [emulator] if emulator else []
+    identity = subprocess.check_output([*runner, host, '--version'], text=True, timeout=30)
+    if not identity.startswith('ssh-wayremote-host ') or 'version=' + version not in identity.split():
+        raise ValueError('host version mismatch')
+    result = subprocess.check_output([*runner, host, '--self-test'], text=True, timeout=60)
+    print(identity.strip(), result.strip(), sep='\n', flush=True)
+    if 'result=PASS' not in result or 'rgb_crc32=07f949c8' not in result:
+        raise ValueError('unexpected headless rendering result')
+    subprocess.run([*runner, host.with_name('capture-unit')], check=True, timeout=30)
+    return hashlib.sha256(data).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('target', choices=TARGETS)
+    parser.add_argument('build', type=Path)
+    args = parser.parse_args()
+    version = (ROOT / 'VERSION').read_text().strip()
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+        parser.error('invalid release version')
+    inputs = json.loads((args.build / 'build-inputs.json').read_text())['inputs']
+    pin = json.loads((ROOT / 'tools/toolchain.json').read_text())['targets'][args.target]
+    if (inputs['target'] != args.target or inputs['tree_sha256'] != pin['tree_sha256'] or
+            inputs['compiler_sha256'] != pin['compiler_sha256']):
+        parser.error('build does not match the pinned release toolchain for ' + args.target)
+    host = args.build.resolve() / 'host/ssh-wayremote-host'
+    digest = verify(host, args.target, version)
+    release = ROOT / 'build/release'
+    release.mkdir(parents=True, exist_ok=True)
+    name = f'ssh-wayremote-host-v{version}-linux-{args.target}'
+    shutil.copy(host, release / name)
+    (release / ('SHA256SUMS.' + args.target)).write_text(f'{digest}  {name}\n')
+
+
+if __name__ == '__main__':
+    main()

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -35,6 +36,18 @@ class StaticHost(unittest.TestCase):
         headers = subprocess.check_output(['readelf', '-h', '-l', '-d', BINARY], text=True)
         self.assertRegex(headers, r'Machine:\s+Advanced Micro Devices X86-64')
         self.assertNotRegex(headers, r'\bINTERP\b|\bNEEDED\b')
+
+    def test_standalone_release_refuses_wrong_architecture_or_version(self):
+        release = runpy.run_path(str(ROOT / 'tools/release-host'))
+        self.assertEqual(set(release['TARGETS']), set(json.loads(
+            (ROOT / 'tools/toolchain.json').read_text())['targets']))
+        for target in ('arm_hf', 'arm_64', 'riscv_64'):
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, 'wrong ELF target'):
+                release['verify'](BINARY, target, '0.0.0')
+        with self.assertRaisesRegex(ValueError, 'version mismatch'):
+            release['verify'](BINARY, 'x86_64', 'wrong-version')
+        with self.assertRaisesRegex(ValueError, 'statically linked'):
+            release['verify'](Path('/usr/bin/true'), 'x86_64', '0.0.0')
 
     def test_keymap_provenance(self):
         provenance = json.loads((ROOT / 'tools/keymap-source.json').read_text())

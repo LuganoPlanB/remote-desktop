@@ -2,7 +2,8 @@
 
 ## Supported environment and distribution
 
-Use Linux x86-64 on client and host. The local client requires system OpenSSH,
+For automatic deployment use Linux x86-64 on client and host. See also the
+[standalone builds](delivery.md#standalone-hosts). The local client requires system OpenSSH,
 an X11 display (including Xwayland supplied by your local desktop), native
 zlib/X11 runtime libraries and the SDL3 libraries linked into the distributed
 client. `ldd ssh-wayremote` lists its native dependencies. The embedded host
@@ -149,11 +150,12 @@ original status. Result metadata includes platform, tool versions, binary hashes
 and test summaries. Missing prerequisites fail instead of skipping.
 
 GitHub Actions runs `tools/check all` on a fresh Ubuntu 24.04 x86-64 runner
-for pull requests, pushes to `main` and manual checks. It verifies the Dyne
-musl 2.2.0 toolchain archive and pinned dependencies before the offline build.
-The read-only test job retains build logs for seven days and packages the
-tested binaries. Only the publish job on a qualifying push to `main` has
-write access.
+for pull requests, pushes to `main` and manual checks. Each build verifies its
+Dyne musl v4.0.0 toolchain and pinned dependencies before compiling offline.
+Parallel jobs cross-compile the ARM hard-float, AArch64 and RISC-V hosts and
+run rendering and capture checks under QEMU. The read-only jobs retain logs
+for seven days. Only the publish job on a qualifying push to `main` has write
+access. It requires all four builds and verifies the combined checksums.
 
 The initial release uses `VERSION`. After that, ietf-tools/semver-action
 compares the latest reachable release tag with the commit under test.

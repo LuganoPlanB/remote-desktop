@@ -1,8 +1,41 @@
 {
   "root": "/opt/dyne/gcc-musl",
-  "version": "GCC 15.1.0; musl 1.2.5 (toolchain README)",
-  "tree_sha256": "48db52044040e9b8cb6cf8e67a5a8d5f90306ebe2d211abe7a7032586feeb698",
   "method": "sorted relative UTF-8 path + NUL; L+link-target, F+SHA256(file bytes), D for directory; decimal lstat st_mode + NUL",
   "source": "https://github.com/dyne/musl",
-  "compiler_sha256": "16c031b82577f1d370f0e605382c55b518745b08f0d9839123313f111b9a29e6"
+  "release": "v4.0.0",
+  "targets": {
+    "x86_64": {
+      "triple": "x86_64-linux-musl",
+      "cpu": "x86_64",
+      "archive_sha256": "53d059be3b7ade7411c402fc57319400971490b4d4bc9b433a6f52e059c111ac",
+      "compiler_sha256": "c8853c7d6ad30dd1b633b10630c4ea6c91b6ad40ac47c93b5bfddde53e7b8bd1",
+      "tree_sha256": "61f26d669b6fd642a48ff897621254d97f3f153f9623f3ccc00e4e63314d72cc"
+    },
+    "arm_hf": {
+      "triple": "arm-linux-musleabihf",
+      "cpu": "arm",
+      "archive_sha256": "eb261ef87871b475eb2d6daef4161168307a9e6c7e01f719a7d9e770af61c620",
+      "compiler_sha256": "15be89a7a89eabc18e9d7ef09ccf79c77cffdcbcc8417aa719d17eb9faacc652",
+      "tree_sha256": "c839f80d5c4c3557249fe51173a1c36be7b9c8cb1a63ae7d0047574c743fe937"
+    },
+    "arm_64": {
+      "triple": "aarch64-linux-musl",
+      "cpu": "aarch64",
+      "archive_sha256": "518406300957218a6e2b9f7f71fe47e023c4fd2f2e110dd7f99caec4f50818c1",
+      "compiler_sha256": "9831af710e24012d9c9b22ac3bd44eedea12763347fc2b02003c7b692a41893f",
+      "tree_sha256": "c2fe9c735ba0885be3cd623bc01c8c3936a1dad0851b323c5968cb2c2c2cbd8d"
+    },
+    "riscv_64": {
+      "triple": "riscv64-linux-musl",
+      "cpu": "riscv64",
+      "archive_sha256": "4761b974ca7bfd05590f7937213044cf3e933a276d60b29c0668a60b1dd8f8fc",
+      "compiler_sha256": "cb3475b097310a600fc0eaa366e986cc9f386e2b069d4bfd5267134c48c70739",
+      "tree_sha256": "10c000dc0b152e2ea0d4d0279d8163ac1447f55fec987057fe0360e5b1733f38"
+    }
+  },
+  "legacy_x86_64": {
+    "version": "GCC 15.1.0; musl 1.2.5 (toolchain README)",
+    "compiler_sha256": "16c031b82577f1d370f0e605382c55b518745b08f0d9839123313f111b9a29e6",
+    "tree_sha256": "48db52044040e9b8cb6cf8e67a5a8d5f90306ebe2d211abe7a7032586feeb698"
+  }
 }

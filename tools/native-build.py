@@ -13,8 +13,7 @@ import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
-COMPILER = Path('/opt/dyne/gcc-musl/bin/x86_64-linux-musl-gcc')
-COMPILER_SHA = '16c031b82577f1d370f0e605382c55b518745b08f0d9839123313f111b9a29e6'
+TOOLCHAIN = json.loads((ROOT / 'tools/toolchain.json').read_text())
 
 
 def run(args, cwd, env):
@@ -139,6 +138,7 @@ def record_configuration(command, out, files):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--target', choices=TOOLCHAIN['targets'], default='x86_64')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--build-dir', type=Path, default=ROOT / 'build')
     parser.add_argument('--source-cache', type=Path, default=ROOT / 'source-cache')
@@ -152,16 +152,25 @@ def main():
         resolved = shutil.which(tool)
         inputs['tool:' + tool] = {'path': resolved, 'sha256':
             hashlib.sha256(Path(resolved).read_bytes()).hexdigest() if resolved else None}
+    target = TOOLCHAIN['targets'][args.target]
+    triple = target['triple']
+    root = Path(os.environ.get('DYNE_MUSL_ROOT', TOOLCHAIN['root'])).resolve()
+    compiler = root / 'bin' / (triple + '-gcc')
+    pin = target
+    # Preserve the original local x86-64 build on the preinstalled toolchain.
+    if (args.target == 'x86_64' and 'DYNE_MUSL_ROOT' not in os.environ and compiler.is_file()
+            and hashlib.sha256(compiler.read_bytes()).hexdigest() == TOOLCHAIN['legacy_x86_64']['compiler_sha256']):
+        pin = TOOLCHAIN['legacy_x86_64']
+    inputs.update(target=args.target, compiler=str(compiler),
+                  compiler_sha256=pin['compiler_sha256'], tree_sha256=pin['tree_sha256'])
     admit_build(build, inputs)
     src = sources(args.source_cache.resolve(), build / 'sources', args.offline)
     if args.verify_sources:
         print(f'PASS source digests: {len(src)}')
         return
-    if hashlib.sha256(COMPILER.read_bytes()).hexdigest() != COMPILER_SHA:
-        raise RuntimeError('pinned musl GCC 15.1.0 compiler digest mismatch')
-    toolchain = json.loads((ROOT / 'tools/toolchain.json').read_text())
-    if tree_digest(Path(toolchain['root'])) != toolchain['tree_sha256']:
-        raise RuntimeError('pinned toolchain tree digest mismatch')
+    if (hashlib.sha256(compiler.read_bytes()).hexdigest() != pin['compiler_sha256'] or
+            tree_digest(root) != pin['tree_sha256']):
+        raise RuntimeError('pinned Dyne musl compiler or toolchain tree digest mismatch')
     env = os.environ.copy()
     # Ignore ambient flags/search paths that could admit native libraries.
     for key in ('CC', 'CXX', 'CFLAGS', 'CPPFLAGS', 'LDFLAGS', 'LIBRARY_PATH',
@@ -173,7 +182,7 @@ def main():
     native = build / 'native'
     jobs = str(min(os.cpu_count() or 2, 8))
     cache = shutil.which('ccache')
-    cc = ([cache] if cache else []) + [str(COMPILER)]
+    cc = ([cache] if cache else []) + [str(compiler)]
     native_cc = ([cache] if cache else []) + [shutil.which('cc')]
     bison = build / 'bison-native'
     bison_command = [src['bison'] / 'configure', '--prefix=' + str(native), '--disable-nls']
@@ -184,7 +193,7 @@ def main():
         record_configuration(bison_command, bison, make_config)
     run(['make', '-j' + jobs], bison, env)
     run(['make', 'install'], bison, env)
-    env['PATH'] = str(native / 'bin') + os.pathsep + env['PATH']
+    env['PATH'] = os.pathsep.join([str(native / 'bin'), str(root / 'bin'), env['PATH']])
     env['PKG_CONFIG_PATH'] = ''
     env['PKG_CONFIG_LIBDIR'] = str(prefix / 'lib/pkgconfig') + ':' + str(prefix / 'share/pkgconfig')
     # Native dependency resolution is explicit and independent of target pkg-config.
@@ -200,6 +209,9 @@ def main():
     cross = build / 'musl.ini'
     cross.write_text((ROOT / 'tools/musl.ini.in').read_text()
                      .replace('@CC@', repr(cc))
+                     .replace('@BIN_PREFIX@', str(root / 'bin' / triple))
+                     .replace('@CPU@', target['cpu'])
+                     .replace('@WRAPPER@', 'false' if args.target == 'x86_64' else 'true')
                      .replace('@PKG_CONFIG_LIBDIR@', repr(env['PKG_CONFIG_LIBDIR'].split(':'))))
     def meson(name, source, options=(), target=True):
         out = build / name
@@ -218,7 +230,7 @@ def main():
     meson('wayland-native', src['wayland'], ['-Dlibraries=false', '-Dscanner=true',
           '-Dtests=false', '-Ddocumentation=false', '-Ddtd_validation=false'], False)
     ffi = build / 'ffi-target'
-    ffi_command = [src['libffi'] / 'configure', '--host=x86_64-linux-musl', '--prefix=' + str(prefix),
+    ffi_command = [src['libffi'] / 'configure', '--host=' + triple, '--prefix=' + str(prefix),
                    '--libdir=' + str(prefix / 'lib'), '--disable-shared', '--enable-static',
                    '--disable-docs', '--disable-multi-os-directory']
     if not reuse_configuration(ffi_command, ffi, make_config):
@@ -244,7 +256,7 @@ def main():
     if not reuse_configuration(zlib_command, zlib, ['Makefile']):
         zlib.mkdir(exist_ok=True)
         run(zlib_command, zlib,
-            dict(env, CC=shlex.join(cc), LDFLAGS='-static'))
+            dict(env, CC=shlex.join(cc), AR=triple + '-ar', RANLIB=triple + '-ranlib', LDFLAGS='-static'))
         record_configuration(zlib_command, zlib, ['Makefile'])
     run(['make', '-j' + jobs], zlib, env)
     run(['make', 'install'], zlib, env)
@@ -252,7 +264,7 @@ def main():
     # pinned libraries provide only wlroots' static X11 window manager.
     def autotools(name, options=()):
         out = build / (name + '-target')
-        command = [src[name] / 'configure', '--host=x86_64-linux-musl',
+        command = [src[name] / 'configure', '--host=' + triple,
                    '--prefix=' + str(prefix), '--libdir=' + str(prefix / 'lib'),
                    '--disable-shared', '--enable-static', *options]
         if not reuse_configuration(command, out, make_config):

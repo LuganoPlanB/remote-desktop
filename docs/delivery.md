@@ -10,7 +10,7 @@ selected. Missing or dynamic host binaries fail the build.
 compressed sizes, SHA-256 and host dependency versions as JSON without opening
 a window. `--extract-host NEW_PATH [OS CPU]` verifies decompression, size, SHA-256
 and ELF identity before creating a private executable. Existing paths are never
-overwritten. Only `linux x86_64` is supported; other targets fail before any
+overwritten. The embedded payload only supports `linux x86_64`. Other targets fail before any
 file creation. Extraction is a local inspection tool.
 
 The client contains all host payload bytes and can be relocated on a compatible
@@ -22,6 +22,32 @@ and third-party notices. Distribute this directory alongside the client to
 preserve the client GPL-3.0-or-later corresponding source and component notices.
 Dependency sources can be reconstructed from the pinned source manifest with
 `tools/build-host`; its offline mode requires a populated source cache.
+
+## Standalone hosts
+
+The release includes four uncompressed, statically linked Linux executables.
+The `x86_64` file is identical to the one extracted by the viewer.
+The `arm_hf`, `arm_64` and `riscv_64` files are for manual deployment.
+Automatic SSH deployment still requires x86-64 on both ends.
+
+After checking the release checksum, install the matching file on the target
+as `ssh-wayremote-host` on your PATH with mode 0755. Run these commands on
+that machine to test rendering, start an installed Wayland application in
+a detached desktop, inspect the session and stop it.
+
+```sh
+ssh-wayremote-host --self-test
+ssh-wayremote-host start -- foot
+ssh-wayremote-host status
+ssh-wayremote-host stop
+```
+
+The host needs writable shared memory in `/dev/shm` and access to its own
+processes in `/proc`. Applications and optional Xwayland run on that machine.
+The `attach` and `connect` commands speak the viewer protocol over standard
+input and output. Use a matching viewer to display the session.
+
+## Payload checks
 
 Run `tools/check payload` to compare extracted bytes to the tested original,
 inspect ELF metadata independently, run the relocated static self-test, and

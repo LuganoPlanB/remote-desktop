@@ -206,11 +206,15 @@ class Dependencies(unittest.TestCase):
             self.assertIn(' T ' + symbol, archive)
 
     def test_native_scanner_and_musl_compiles(self):
+        inputs = json.loads((BUILD / 'build-inputs.json').read_text())['inputs']
+        self.assertEqual(inputs['target'], 'x86_64')
+        root = Path(os.environ.get('DYNE_MUSL_ROOT', '/opt/dyne/gcc-musl'))
+        self.assertEqual(Path(inputs['compiler']), root.resolve() / 'bin/x86_64-linux-musl-gcc')
         for name in ['wayland-target', 'drm', 'xkb', 'pixman', 'wlroots', 'host']:
             rows = json.loads((BUILD / name / 'compile_commands.json').read_text())
             self.assertGreater(len(rows), 0)
             for row in rows:
-                self.assertIn(str(builder.COMPILER), row['command'])
+                self.assertIn(inputs['compiler'], row['command'])
                 if shutil.which('ccache'):
                     self.assertIn('ccache', row['command'])
         ninja = (BUILD / 'wlroots/build.ninja').read_text()

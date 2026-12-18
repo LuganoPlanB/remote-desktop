@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run named checks with bounded subprocess lifetimes and retained build logs."""
 import argparse
+import json
 import os
 from pathlib import Path
 import signal
@@ -258,7 +259,8 @@ def reconnect(build=None, group='reconnect'):
     import shlex
     env = dict(os.environ, PKG_CONFIG_PATH='', PKG_CONFIG_LIBDIR=str(build / 'target/lib/pkgconfig'))
     flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', '--static', 'wayland-client', 'xkbcommon'], env=env, text=True)
-    compiler = ['/opt/dyne/gcc-musl/bin/x86_64-linux-musl-gcc']
+    inputs = json.loads((build / 'build-inputs.json').read_text())['inputs']
+    compiler = [inputs['compiler']]
     import shutil
     if shutil.which('ccache'):
         compiler.insert(0, shutil.which('ccache'))

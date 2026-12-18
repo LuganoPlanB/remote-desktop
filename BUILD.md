@@ -27,7 +27,7 @@ The published source archive includes both the base
 `tools/package-client.py` and the clean-source checker use both explicit lists.
 The archive needs no Git directory, sibling checkout, or previous build tree.
 
-Linux x86-64 is the initial build and target platform. Install build prerequisites
+Build on Linux x86-64. Install build prerequisites
 through your normal environment: Python >=3.12 (tar extraction data filters),
 Meson >=1.3, Ninja, GNU Make, a native C compiler, pkg-config, m4 and native Expat
 development files. Tests additionally use nm, readelf and bubblewrap with working
@@ -36,23 +36,47 @@ entry points. ShellCheck is useful for their syntax/lint gate. No command instal
 system packages or changes services. The build downloads sources only when
 explicitly run without `--offline`.
 
-The existing Dyne musl toolchain belongs at `/opt/dyne/gcc-musl`. Its exact GCC
-15.1.0 executable and entire toolchain tree are pinned in `tools/toolchain.json`.
-The tree fingerprint covers compiler helpers, binutils, target headers, libc,
-libgcc and startup objects. A mismatch fails rather than silently selecting the
-native compiler. Toolchain provisioning is separate; its source/build project
-is https://github.com/dyne/musl. The installed README identifies musl 1.2.5.
+The release builds use [Dyne musl v4.0.0](https://github.com/dyne/musl/releases/tag/v4.0.0)
+with GCC 16.2.0. `tools/toolchain.json` pins the archive, compiler and extracted
+tree for each target. Extract each toolchain in a separate directory. Set
+`DYNE_MUSL_ROOT` to its `dyne/gcc-musl` directory. When unset, the builder
+looks in `/opt/dyne/gcc-musl` and also accepts the previously pinned x86-64
+GCC 15.1.0 tree for local builds. Release staging requires the v4.0.0 pin.
+
+For example, from a clean checkout with curl, jq, xz and QEMU user-mode
+emulators available, set `target` to one of `arm_64`, `arm_hf`, `riscv_64`
+or `x86_64`. Use a fresh build directory per target.
+
+```sh
+set -eu
+target=arm_64
+tool_dir="$PWD/build/toolchains/$target"
+mkdir -p "$tool_dir"
+archive="dyne-gcc-musl-$target.tar.xz"
+digest=$(jq -er --arg t "$target" '.targets[$t].archive_sha256' tools/toolchain.json)
+curl -fL "https://github.com/dyne/musl/releases/download/v4.0.0/$archive" -o "$tool_dir/$archive"
+echo "$digest  $tool_dir/$archive" | sha256sum -c -
+tar -xJf "$tool_dir/$archive" -C "$tool_dir"
+export DYNE_MUSL_ROOT="$tool_dir/dyne/gcc-musl"
+tools/build-host --target "$target" --build-dir "build/host-$target"
+tools/release-host "$target" "build/host-$target"
+```
+
+The last step checks ELF architecture and static linkage, runs the headless
+self-test and capture unit test, then writes the standalone binary and its
+checksum to `build/release/`. Run the following full viewer checks with the
+x86-64 toolchain in a fresh shell.
 
 ```sh
 tools/build-host                 # populate source-cache, then build
 tools/build-host --offline       # verify all cached archives and build
 tools/check deps                 # fresh offline build and sixteen checks
-tools/check static               # last dependency build, five static/runtime checks
+tools/check static               # last dependency build, six static/runtime checks
 tools/check scene                # real wl_shm/xdg-shell clients, six integration checks
 tools/check windows              # application lifecycle, three integration checks
 tools/check xwayland             # real X11/Wayland, fallback and session lifecycle
 tools/check all                  # fresh offline build and every delivered group
-build/host/ssh-wayremote-host    # prints compiled component versions
+build/host/ssh-wayremote-host --version  # prints compiled component versions
 ```
 
 `--source-cache DIR` selects a previously populated archive cache. Every archive

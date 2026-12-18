@@ -2,15 +2,23 @@
 
 A persistent headless Wayland desktop over OpenSSH and SIXEL+. Leave a partial
 command in foot, close the viewer, and finish it from a new client connection.
-Linux x86-64 is supported on both ends. The CLI opens an SDL3/X11 window; a
-generic terminal is not the SIXEL+ graphics peer.
+The Linux x86-64 viewer opens an SDL3/X11 window and automatically uploads
+its embedded static host to Linux x86-64 machines.
 
-Download the [Linux x86-64 release](https://github.com/dyne/ssh-wayremote-/releases/latest)
-and its `SHA256SUMS`. Run `sha256sum -c SHA256SUMS` in the download directory,
-extract the tarball and put `ssh-wayremote` on your PATH. The viewer already
-embeds the included static host. Keep the matching `delivery/` source and
-notices with the binaries when redistributing them. See [delivery.md](docs/delivery.md)
-for details or [BUILD.md](BUILD.md) to build from source.
+Choose a [release download](https://github.com/dyne/ssh-wayremote/releases/latest)
+and its `SHA256SUMS`. Run `sha256sum --ignore-missing -c SHA256SUMS` in the
+download directory and check that each file you downloaded reports `OK`.
+
+- For the viewer, extract `ssh-wayremote-vVERSION-linux-x86_64.tar.gz` and put
+  `ssh-wayremote` on your PATH.
+- For the standalone Wayland compositor, download `ssh-wayremote-host-vVERSION-linux-TARGET`.
+  Choose `x86_64`, `arm_hf` (32-bit ARM hard float), `arm_64` (AArch64) or
+  `riscv_64` (64-bit RISC-V). Make it executable with `chmod +x` and run it
+  with `--self-test`. See [manual deployment](docs/delivery.md#standalone-hosts).
+
+Keep the matching source and notices from `ssh-wayremote-vVERSION-source.tar.gz`
+or the viewer's `delivery/` directory when redistributing the binaries.
+See [BUILD.md](BUILD.md) to build from source.
 
 The host needs OpenSSH, GNU utilities, `flock`, foot (or another native Wayland
 app), fonts and a UTF-8 login locale. No remote build, GPU or existing desktop
