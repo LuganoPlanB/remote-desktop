@@ -3,7 +3,7 @@
 ## Supported environment and distribution
 
 For automatic deployment use Linux x86-64 on client and host. See also the
-[standalone builds](delivery.md#standalone-hosts). The local client requires system OpenSSH,
+[standalone builds](delivery.md). The local client requires system OpenSSH,
 an X11 display (including Xwayland supplied by your local desktop), native
 zlib/X11 runtime libraries and the SDL3 libraries linked into the distributed
 client. `ldd ssh-wayremote` lists its native dependencies. The embedded host

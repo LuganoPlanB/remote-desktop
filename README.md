@@ -14,7 +14,7 @@ download directory and check that each file you downloaded reports `OK`.
 - For the standalone Wayland compositor, download `ssh-wayremote-host-vVERSION-linux-TARGET`.
   Choose `x86_64`, `arm_hf` (32-bit ARM hard float), `arm_64` (AArch64) or
   `riscv_64` (64-bit RISC-V). Make it executable with `chmod +x` and run it
-  with `--self-test`. See [manual deployment](docs/delivery.md#standalone-hosts).
+  with `--self-test`. See [manual deployment](docs/delivery.md).
 
 Keep the matching source and notices from `ssh-wayremote-vVERSION-source.tar.gz`
 or the viewer's `delivery/` directory when redistributing the binaries.
