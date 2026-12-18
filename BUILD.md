@@ -9,6 +9,23 @@ python3 tools/prepare-foot.py --download --cache-only
 tools/check all
 ```
 
+To cross-compile the Windows x64 console client on Linux, first build the
+native client above. Install the MinGW-w64 x86-64 GCC and G++ cross compilers,
+windres and Ninja in your build environment. On Ubuntu the compiler package
+is `g++-mingw-w64-x86-64-posix`. Then run the following commands.
+
+```sh
+python3 tools/build-client --offline --windows --host-build-dir build/host-build
+tools/release-windows
+```
+
+The executable is `build/windows/viewer/ssh-wayremote.exe`. The portable ZIP
+in `build/windows/package/` includes the source and notices. Set `MINGW_NOTICE`
+to the MinGW-w64 copyright file if using a custom toolchain prefix.
+CI checks this executable on Windows with OpenSSH and a loopback Paramiko
+test server. Paramiko is only needed for the test. See [Windows](docs/windows.md)
+for use from PowerShell.
+
 The first two commands may download pinned archives. `--offline` makes their
 cache requirement explicit. The optional foot command only populates verified
 test packages; no system install or managed host-build output is created.

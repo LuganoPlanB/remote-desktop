@@ -9,7 +9,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#ifdef _WIN32
+#include <windows.h>
+#include "transport.h"
+#else
 #include <unistd.h>
+#endif
 #include <zlib.h>
 
 static uint32_t rotr(uint32_t x,unsigned n) { return (x>>n)|(x<<(32-n)); }
@@ -68,6 +73,21 @@ int payload_cli(int argc,char **argv) {
     }
     unsigned char *data;size_t size;const char *digest;
     if(payload_unpack(&data,&size,&digest)) return 1;
+#ifdef _WIN32
+    wchar_t *path=windows_string(argv[2]);
+    HANDLE file=path ? CreateFileW(path,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL)
+                     : INVALID_HANDLE_VALUE;
+    if(file==INVALID_HANDLE_VALUE) {
+        fprintf(stderr,"cannot create new host file (Windows error %lu)\n",GetLastError());
+        free(path);free(data);return 1;
+    }
+    DWORD written=0;
+    int ok=WriteFile(file,data,(DWORD)size,&written,NULL) && written==size;
+    if(!CloseHandle(file)) ok=0;
+    if(!ok) DeleteFileW(path);
+    free(path);free(data);
+    return ok?0:1;
+#else
     int fd=open(argv[2],O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0700);
     if(fd<0) { perror("extract host");free(data);return 1; }
     FILE *out=fdopen(fd,"wb");
@@ -77,4 +97,5 @@ int payload_cli(int argc,char **argv) {
     free(data);
     if(!ok) { unlink(argv[2]);fprintf(stderr,"host extraction failed\n");return 1; }
     return 0;
+#endif
 }

@@ -2,14 +2,16 @@
 
 A persistent headless Wayland desktop over OpenSSH and SIXEL+. Leave a partial
 command in foot, close the viewer, and finish it from a new client connection.
-The Linux x86-64 viewer opens an SDL3/X11 window and automatically uploads
-its embedded static host to Linux x86-64 machines.
+The Linux and Windows x64 console clients open an SDL3 viewer and automatically
+upload the embedded static host to Linux x86-64 machines.
 
 Choose a [release download](https://github.com/dyne/ssh-wayremote/releases/latest)
 and its `SHA256SUMS`. Run `sha256sum --ignore-missing -c SHA256SUMS` in the
 download directory and check that each file you downloaded reports `OK`.
 
-- For the viewer, extract `ssh-wayremote-vVERSION-linux-x86_64.tar.gz` and put
+- On Windows x64, extract `ssh-wayremote-vVERSION-windows-x86_64.zip` and run
+  `.\ssh-wayremote.exe user@host` in PowerShell. See the [Windows guide](docs/windows.md).
+- For the Linux viewer, extract `ssh-wayremote-vVERSION-linux-x86_64.tar.gz` and put
   `ssh-wayremote` on your PATH.
 - For the standalone Wayland compositor, download `ssh-wayremote-host-vVERSION-linux-TARGET`.
   Choose `x86_64`, `arm_hf` (32-bit ARM hard float), `arm_64` (AArch64) or
