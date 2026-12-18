@@ -180,17 +180,32 @@ class Reconnect(unittest.TestCase):
         self.assertEqual((self.installed.stat().st_ino,self.installed.stat().st_mtime_ns),self.install_stamp)
         self.assertEqual(len(list(self.directory.glob('host-*'))),1)
 
+    def wait_for_viewer(self,p,w=1280,h=720):
+        def rendered():
+            if p.poll() is not None:
+                self.fail('viewer exited before first frame: '+repr(p.communicate(timeout=2)))
+            # XGetImage can lose a startup window after XGetWindowAttributes.
+            # Rediscover the mapped ID until we see actual desktop pixels.
+            if not self.x.find():
+                return False
+            # Resizing during SDL renderer initialization can leave the
+            # renderer drawing the original viewport into a smaller window.
+            if len(set(self.x.image(*self.x.size,discovering=True)))<=10:
+                return False
+            if self.x.size!=(w,h):
+                self.x.x.XMoveWindow(self.x.d,self.x.window,0,0)
+                self.x.resize(w,h)
+                return False
+            return True
+        self.wait(rendered)
+        self.x.focus(self.x.window)
+
     def begin(self,w=1280,h=720,display=1):
-        self.serial+=1;self.x.window=0
+        self.serial+=1
         before=time.monotonic()
         p=subprocess.Popen([CLIENT,'--ssh-config',self.config,'attach','fixture'],env=dict(self.env,SDL_VIDEO_X11_SCALING_FACTOR=str(display)),stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
         self.children.append(p)
-        time.sleep(.4)
-        if p.poll() is not None:
-            self.fail('viewer exited before window: '+repr(p.communicate(timeout=2)))
-        self.wait(self.x.find)
-        self.x.x.XMoveWindow(self.x.d,self.x.window,0,0);self.x.flush();self.x.resize(w,h);self.x.focus(self.x.window)
-        self.wait(lambda:len(set(self.x.image(w,h)))>10)
+        self.wait_for_viewer(p,w,h)
         self.observed.append(dict(view=self.serial,width=w,height=h,displayScale=display,reconnectSeconds=time.monotonic()-before))
         return p
 
@@ -349,8 +364,8 @@ class Reconnect(unittest.TestCase):
         winner=next(p for p in contenders if p.poll() is None)
         loser=next(p for p in contenders if p.poll() is not None)
         out,err=loser.communicate(timeout=5);self.assertEqual(loser.returncode,4,err);self.assertIn(b'BUSY',err)
-        self.x.window=0;self.wait(self.x.find);self.x.focus(self.x.window)
         p=winner
+        self.wait_for_viewer(p)
         viewer.Viewer.shortcut(self,'D');self.finish(p);self.logout()
         self.first_frame();self.stable(nonce)
 

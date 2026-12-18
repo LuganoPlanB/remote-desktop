@@ -56,6 +56,7 @@ class X11:
 
     def find(self):
         root=C.c_ulong();parent=C.c_ulong();children=C.POINTER(C.c_ulong)();count=C.c_uint()
+        self.window=0
         self.x.XQueryTree(self.d,self.root,C.byref(root),C.byref(parent),C.byref(children),C.byref(count))
         for i in range(count.value):
             name=C.c_char_p()
@@ -63,6 +64,7 @@ class X11:
                 attrs=Attributes()
                 if self.x.XGetWindowAttributes(self.d,children[i],C.byref(attrs)) and attrs.map_state==2 and attrs.width>=1000:
                     self.window=children[i]
+                    self.size=(attrs.width,attrs.height)
             if name:self.x.XFree(name)
         self.x.XFree(children);return self.window
 
@@ -76,8 +78,11 @@ class X11:
     def button(self,b,down):self.xt.XTestFakeButtonEvent(self.d,b,down,0);self.flush()
     def focus(self,window):self.x.XSetInputFocus(self.d,window,1,0);self.flush()
     def resize(self,w,h):self.x.XResizeWindow(self.d,self.window,w,h);self.flush()
-    def image(self,w,h):
-        image=self.x.XGetImage(self.d,self.window,0,0,w,h,~0,2);assert image
+    def image(self,w,h,*,discovering=False):
+        image=self.x.XGetImage(self.d,self.window,0,0,w,h,~0,2)
+        if discovering and not image:
+            return b''  # SDL may replace the mapped window before capture.
+        assert image, f'cannot capture {w}x{h} from X11 window {self.window}'
         s=image.contents;assert s.bits_per_pixel==32 and s.byte_order==0
         stride=s.bytes_per_line
         raw=C.string_at(s.data,stride*h);self.x.XDestroyImage(image)

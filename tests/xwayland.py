@@ -119,7 +119,14 @@ class Session(unittest.TestCase):
                         LD_LIBRARY_PATH=str(self.runtime/'lib/x86_64-linux-gnu'), DISPLAY=':invalid')
         events = self.root / 'x.log'
         pid, ready = self.start(self.fixture, str(events))
-        self.wait(lambda: events.exists() and {'PAINT', 'FOCUS'} <= set(events.read_text().splitlines()))
+        try:
+            self.wait(lambda: events.exists() and {'PAINT', 'FOCUS'} <= set(events.read_text().splitlines()))
+        except AssertionError as error:
+            # The private /tmp and its X11 log disappear at teardown.
+            for path in (events, self.path / 'owner.log'):
+                detail = path.read_text(errors='replace') if path.exists() else '<missing>'
+                error.add_note(f'{path.name}\n{detail[-4096:]}')
+            raise
         # Configure and focus events may still arrive while the viewer reconnects.
         # Track the live X11 client independently of its asynchronous event log.
         def x11_clients():
