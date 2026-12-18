@@ -10,8 +10,35 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
-#include <sys/prctl.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <limits.h>
+#include <mach-o/dyld.h>
+#else
+#include <sys/prctl.h>
+#endif
+
+int transport_pipe(int ends[2]) {
+#ifdef __APPLE__
+    /* Both launchers create pipes before SDL or any worker threads start. */
+    if (pipe(ends)) return -1;
+    if (fcntl(ends[0],F_SETFD,FD_CLOEXEC) || fcntl(ends[1],F_SETFD,FD_CLOEXEC)) {
+        int error=errno;
+        close(ends[0]);close(ends[1]);errno=error;
+        return -1;
+    }
+    return 0;
+#else
+    return pipe2(ends,O_CLOEXEC);
+#endif
+}
+
+void transport_child(pid_t parent) {
+#ifdef __linux__
+    if (prctl(PR_SET_PDEATHSIG,SIGTERM)) _exit(1);
+#endif
+    if (getppid()!=parent) _exit(1);
+}
 
 static volatile sig_atomic_t interrupted;
 static bool remote_viewer;
@@ -25,11 +52,11 @@ static void shield_transport(void) {
 }
 static pid_t launch(const char *relay,char **args,int pipes[2]) {
     int up[2],down[2];
-    if (pipe2(up,O_CLOEXEC)) return -1;
-    if (pipe2(down,O_CLOEXEC)) { close(up[0]);close(up[1]);return -1; }
+    if (transport_pipe(up)) return -1;
+    if (transport_pipe(down)) { close(up[0]);close(up[1]);return -1; }
     pid_t parent=getpid(),pid=fork();
     if (!pid) {
-        if(prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid()!=parent) _exit(1);
+        transport_child(parent);
         /* Terminal signals belong to the client until its explicit quit is sent. */
         shield_transport();
         setenv("SSH_WAYREMOTE_CONFIRM_EXIT","1",1);
@@ -81,7 +108,21 @@ int run_command(const char *relay, const char *config, const char *target,
     char **args=calloc((size_t)argc+8,sizeof(char *));if (!args) return WR_ERROR;
     int j=0;
     if(!relay) {
-        relay="/proc/self/exe";remote_viewer=true;
+#ifdef __APPLE__
+        /* Adapted from ssh-desktop src/main.c (Dyne.org foundation, 2026-2027).
+         * Re-exec the actual Mach-O even when launched through a PATH symlink. */
+        static char resolved[PATH_MAX];
+        char executable[4096];
+        uint32_t capacity=sizeof(executable);
+        if (_NSGetExecutablePath(executable,&capacity) || !realpath(executable,resolved)) {
+            fprintf(stderr,"cannot locate the running ssh-wayremote executable\n");
+            free(args);return WR_ERROR;
+        }
+        relay=resolved;
+#else
+        relay="/proc/self/exe";
+#endif
+        remote_viewer=true;
         args[j++]=(char *)relay;args[j++]="--ssh-relay";args[j++]=(char *)config;args[j++]=(char *)target;
     } else args[j++]=(char *)relay;
     args[j++]=(char *)verb;while (i<argc) args[j++]=argv[i++];
@@ -105,7 +146,7 @@ int run_command(const char *relay, const char *config, const char *target,
     }
     /* No SDL initialization for management. Preserve stdout, stderr and status. */
     pid_t parent=getpid(),pid=fork();
-    if (!pid) { if(prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid()!=parent) _exit(1);shield_transport();execvp(relay,args);perror("relay exec");_exit(WR_ERROR); }
+    if (!pid) { transport_child(parent);shield_transport();execvp(relay,args);perror("relay exec");_exit(WR_ERROR); }
     free(args);if (pid<0) return WR_ERROR;
     int status;bool cancelled=false;
     while (waitpid(pid,&status,0)<0) {

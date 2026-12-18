@@ -28,7 +28,7 @@ Dependency sources can be reconstructed from the pinned source manifest with
 The release includes four uncompressed, statically linked Linux executables.
 The `x86_64` file is identical to the one extracted by the viewer.
 The `arm_hf`, `arm_64` and `riscv_64` files are for manual deployment.
-Both Linux and Windows clients automatically deploy to Linux x86-64 hosts.
+Linux, Windows and macOS clients automatically deploy to Linux x86-64 hosts.
 
 After checking the release checksum, install the matching file on the target
 as `ssh-wayremote-host` on your PATH with mode 0755. Run these commands on

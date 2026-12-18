@@ -132,8 +132,23 @@ jobs:
         shell: bash
         run: |
           python3 tools/build-client --offline --windows 2>&1 | tee build/windows-build.log
-          tools/release-windows
+          tools/release-client windows x86_64
           cp build/windows/package/* build/release/
+
+      - name: Cross-compile Windows ARM64 with pinned LLVM-MinGW
+        if: matrix.target == 'x86_64'
+        shell: bash
+        run: |
+          url=https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz
+          digest=7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/llvm.tar.xz"
+          echo "$digest  $RUNNER_TEMP/llvm.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/llvm"
+          tar --no-same-owner -xJf "$RUNNER_TEMP/llvm.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/llvm"
+          export PATH="$RUNNER_TEMP/llvm/bin:$PATH"
+          python3 tools/build-client --offline --windows-arm64 2>&1 | tee build/windows-arm64-build.log
+          LLVM_NOTICE="$RUNNER_TEMP/llvm/LICENSE.TXT" tools/release-client windows arm64
+          cp build/windows-arm64/package/* build/release/
 
       - name: Cross-compile offline and check the standalone host under QEMU
         if: matrix.target != 'x86_64'
@@ -161,9 +176,18 @@ jobs:
 
   windows:
     needs: [version, test]
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     env:
+      ARCH: ${{ matrix.arch }}
       VERSION_NUMBER: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -173,6 +197,12 @@ jobs:
         with:
           name: linux-x86_64
           path: candidate
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+          # Use x64 Python for the fixture's cryptography wheels on both runners.
+          architecture: x64
       - name: Check packaged CLI and SSH transport on native Windows
         shell: pwsh
         run: |
@@ -182,17 +212,68 @@ jobs:
           python -m pip install --disable-pip-version-check paramiko==4.0.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Set-Content VERSION $env:VERSION_NUMBER -Encoding ascii
-          $zip = "candidate/ssh-wayremote-v$env:VERSION_NUMBER-windows-x86_64.zip"
+          $zip = "candidate/ssh-wayremote-v$env:VERSION_NUMBER-windows-$env:ARCH.zip"
           Expand-Archive -LiteralPath $zip -DestinationPath "Windows CLI"
-          python tests/windows-cli.py "Windows CLI/ssh-wayremote.exe" "candidate/ssh-wayremote-host-v$env:VERSION_NUMBER-linux-x86_64"
+          python tests/portable-cli.py "Windows CLI/ssh-wayremote.exe" "candidate/ssh-wayremote-host-v$env:VERSION_NUMBER-linux-x86_64" "$env:ARCH"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: windows-x86_64
+          name: windows-${{ matrix.arch }}
           path: Windows CLI/
           if-no-files-found: error
 
+  macos:
+    needs: [version, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION_NUMBER: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: linux-x86_64
+          path: candidate
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Build and test the relocated macOS CLI with native OpenSSH
+        shell: bash
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          printf '%s\n' "$VERSION_NUMBER" > VERSION
+          python -m pip install --disable-pip-version-check paramiko==4.0.0 ninja
+          base="ssh-wayremote-v$VERSION_NUMBER"
+          linux="candidate/$base-linux-x86_64"
+          tar -xzf "$linux.tar.gz" -C candidate
+          python tools/build-client --macos "$linux"
+          tools/release-client macos "$ARCH" --linux-release "$linux"
+          ditto -x -k "build/macos-$ARCH/package/$base-macos-$ARCH.zip" "Mac CLI"
+          client="Mac CLI/ssh-wayremote"
+          codesign --verify --strict "$client"
+          lipo "$client" -verify_arch "$ARCH"
+          otool -L "$client" | tail -n +2 | awk '$1 !~ /^\/(System\/Library|usr\/lib)\// { print; exit 1 }'
+          ln -s "$client" cli-link
+          python tests/portable-cli.py cli-link "candidate/ssh-wayremote-host-v$VERSION_NUMBER-linux-x86_64" "$ARCH"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: macos-${{ matrix.arch }}
+          path: build/macos-${{ matrix.arch }}/package/*
+          if-no-files-found: error
+
   publish:
-    needs: [version, test, windows]
+    needs: [version, test, windows, macos]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.tag != ''
     permissions:
       contents: write
@@ -201,7 +282,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: linux-*
+          pattern: '{linux,macos}-*'
           merge-multiple: true
       - name: Publish the tested commit
         env:
@@ -215,8 +296,12 @@ jobs:
             hosts+=("$host")
             cat "SHA256SUMS.$target" >> SHA256SUMS
           done
-          cat SHA256SUMS.windows >> SHA256SUMS
+          clients=()
+          for target in {windows,macos}-{x86_64,arm64}; do
+            clients+=("ssh-wayremote-$TAG-$target.zip")
+            cat "SHA256SUMS.$target" >> SHA256SUMS
+          done
           sha256sum -c SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "ssh-wayremote $TAG" --generate-notes \
-            "ssh-wayremote-$TAG-linux-x86_64.tar.gz" "ssh-wayremote-$TAG-source.tar.gz" "ssh-wayremote-$TAG-windows-x86_64.zip" "${hosts[@]}" SHA256SUMS
+            "ssh-wayremote-$TAG-linux-x86_64.tar.gz" "ssh-wayremote-$TAG-source.tar.gz" "${clients[@]}" "${hosts[@]}" SHA256SUMS

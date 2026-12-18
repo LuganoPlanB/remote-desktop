@@ -9,6 +9,9 @@ int ssh_transfer(struct ssh_io *io, void *data, size_t size, bool writing, long 
 int ssh_setup(struct ssh_io *io, const char *verb, int count, char **app, long long deadline);
 const char *ssh_command(void);
 #ifndef _WIN32
+#include <sys/types.h>
+int transport_pipe(int ends[2]);
+void transport_child(pid_t parent);
 int ssh_relay(int argc, char **argv);
 #endif
 #endif

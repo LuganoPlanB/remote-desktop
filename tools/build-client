@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,8 +18,14 @@ parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--offline',action='store_true')
 parser.add_argument('--fetch-only', action='store_true', help='verify and cache SDL without compiling')
 parser.add_argument('--host-build-dir',type=Path)
-parser.add_argument('--windows',action='store_true',help='cross-compile the Windows x64 console client with MinGW-w64')
+target=parser.add_mutually_exclusive_group()
+target.add_argument('--windows',action='store_true',help='cross-compile for Windows x64 with MinGW-w64')
+target.add_argument('--windows-arm64',action='store_true',help='cross-compile for Windows ARM64 with LLVM-MinGW')
+target.add_argument('--macos',type=Path,metavar='LINUX_RELEASE',
+                    help='build natively using an extracted, verified Linux x86-64 release')
 args=parser.parse_args()
+if args.macos and (sys.platform!='darwin' or args.host_build_dir):
+    parser.error('--macos requires a macOS build machine and replaces --host-build-dir')
 build=ROOT/'build/client';build.mkdir(parents=True,exist_ok=True)
 pin={'version':'3.4.18','file':'SDL3-3.4.18.tar.gz',
      'url':'https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz',
@@ -42,6 +49,25 @@ if args.fetch_only: sys.exit(0)
 source=build/'SDL3';builder.extract_source(archive,source,pin['sha256'])
 env=os.environ.copy()
 def run(command): subprocess.run(list(map(str,command)),cwd=ROOT,env=env,check=True)
+def build_portable(build,options,host,client_options=(),sdl_options=()):
+    common=['-G','Ninja','-DCMAKE_BUILD_TYPE=Release',*options]
+    run(['cmake','-S',source,'-B',build/'sdl',*common,*sdl_options,
+         '-DSDL_SHARED=OFF','-DSDL_STATIC=ON','-DSDL_TESTS=OFF','-DSDL_EXAMPLES=OFF',
+         '-DSDL_AUDIO=OFF','-DSDL_GPU=OFF','-DSDL_CAMERA=OFF','-DSDL_HAPTIC=OFF','-DSDL_JOYSTICK=OFF'])
+    run(['cmake','--build',build/'sdl','--target','SDL3-static','--parallel','4'])
+    run(['cmake','-S',ROOT/'client','-B',build/'viewer',*common,*client_options,
+         '-DWR_HOST_BINARY='+str(host),'-DSDL3_DIR='+str(build/'sdl')])
+    run(['cmake','--build',build/'viewer','--target','ssh-wayremote','--parallel','4'])
+
+if args.macos:
+    cpu=platform.machine()
+    if cpu not in ('arm64','x86_64'): parser.error('unsupported macOS architecture')
+    build=ROOT/('build/macos-'+cpu)
+    build_portable(build,['-DCMAKE_OSX_ARCHITECTURES='+cpu,'-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0'],
+                   args.macos.resolve()/'ssh-wayremote-host')
+    print('client:',build/'viewer/ssh-wayremote')
+    sys.exit(0)
+
 selection=ROOT/'build/last-deps.txt'
 default_host=(ROOT/'build' if (ROOT/'build/build-inputs.json').exists() else ROOT/'build/host-build')
 host_build=(args.host_build_dir or (Path(selection.read_text().strip()) if selection.exists() else default_host)).resolve()
@@ -49,21 +75,17 @@ run([ROOT/'tools/build-host',*(['--offline'] if args.offline else []),'--build-d
 # Only embed the exact binary that passed the independent runtime/ELF gate.
 subprocess.run([sys.executable,ROOT/'tests/static.py'],cwd=ROOT,
                env=dict(env,SSH_WAYREMOTE_TEST_BUILD=str(host_build)),check=True,timeout=120)
-if args.windows:
+if args.windows or args.windows_arm64:
     # Generate the payload on Linux, where its ELF checks and self-test run.
-    build=ROOT/'build/windows'
-    cross=['-G','Ninja','-DCMAKE_SYSTEM_NAME=Windows','-DCMAKE_SYSTEM_PROCESSOR=x86_64',
-           '-DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc','-DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres',
-           '-DCMAKE_BUILD_TYPE=Release','-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY']
-    run(['cmake','-S',source,'-B',build/'sdl',*cross,
-         '-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++',
-         '-DSDL_SHARED=OFF','-DSDL_STATIC=ON','-DSDL_TESTS=OFF','-DSDL_EXAMPLES=OFF',
-         '-DSDL_AUDIO=OFF','-DSDL_GPU=OFF','-DSDL_CAMERA=OFF','-DSDL_HAPTIC=OFF','-DSDL_JOYSTICK=OFF'])
-    run(['cmake','--build',build/'sdl','--parallel','4'])
-    run(['cmake','-S',ROOT/'client','-B',build/'viewer',*cross,
-         '-DWR_HOST_BINARY='+str(host_build/'host/ssh-wayremote-host'),
-         '-DWR_ZLIB_SOURCE='+str(host_build/'sources/zlib-1.3.1'),'-DSDL3_DIR='+str(build/'sdl')])
-    run(['cmake','--build',build/'viewer','--target','ssh-wayremote','--parallel','4'])
+    build=ROOT/('build/windows-arm64' if args.windows_arm64 else 'build/windows')
+    cpu='aarch64' if args.windows_arm64 else 'x86_64'
+    prefix=cpu+'-w64-mingw32-'
+    cross=['-DCMAKE_SYSTEM_NAME=Windows','-DCMAKE_SYSTEM_PROCESSOR='+cpu,
+           '-DCMAKE_C_COMPILER='+prefix+'gcc','-DCMAKE_RC_COMPILER='+prefix+'windres',
+           '-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY']
+    build_portable(build,cross,host_build/'host/ssh-wayremote-host',
+                   ['-DWR_ZLIB_SOURCE='+str(host_build/'sources/zlib-1.3.1')],
+                   ['-DCMAKE_CXX_COMPILER='+prefix+'g++'])
     print('client:',build/'viewer/ssh-wayremote.exe')
     sys.exit(0)
 run(['cmake','-S',source,'-B',build/'sdl','-DCMAKE_BUILD_TYPE=Release',
