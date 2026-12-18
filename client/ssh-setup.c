@@ -25,7 +25,9 @@ static int arguments(struct ssh_io *channel,const char *verb,int argc,char **arg
     for(int i=0;i<argc;i++) {
         size_t n=strlen(argv[i]);if(n>65528 || total>65532-4-n) return 1;total+=4+n;
         char *encoded=malloc((n+2)/3*4+32);if(!encoded) return 1;
-        size_t offset=(size_t)sprintf(encoded,"%zu ",n);
+        int prefix=snprintf(encoded,32,"%zu ",n);
+        if(prefix<0 || prefix>=32) {free(encoded);return 1;}
+        size_t offset=(size_t)prefix;
         for(size_t j=0;j<n;j+=3) {
             unsigned x=(unsigned char)argv[i][j]<<16;
             if(j+1<n) x|=(unsigned char)argv[i][j+1]<<8;
