@@ -31,9 +31,12 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ssh-bootstrap.h"
 if(NOT WR_HOST_BINARY OR NOT EXISTS "${WR_HOST_BINARY}")
   message(FATAL_ERROR "WR_HOST_BINARY must name the tested static Linux x86-64 host")
 endif()
+if(NOT WR_FOOT_ARCHIVE OR NOT EXISTS "${WR_FOOT_ARCHIVE}")
+  message(FATAL_ERROR "WR_FOOT_ARCHIVE must name the static foot archive")
+endif()
 add_custom_target(embedded_host
   COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/../tools/embed-host.py"
-    "${WR_HOST_BINARY}" "${CMAKE_CURRENT_BINARY_DIR}/host-payload.h"
+    "${WR_HOST_BINARY}" "${CMAKE_CURRENT_BINARY_DIR}/host-payload.h" "${WR_FOOT_ARCHIVE}"
   BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/host-payload.h"
   VERBATIM)
 add_library(viewer_frontend frontend.c)

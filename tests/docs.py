@@ -87,6 +87,62 @@ class Docs(unittest.TestCase):
             self.assertNotEqual(corrupt.returncode,0);self.assertIn(b'bad foot package digest',corrupt.stderr)
             (EVIDENCE/'foot-preparation.log').write_bytes(missing.stderr+verified.stdout+r.stdout+corrupt.stderr)
 
+    def test_bundled_foot_and_window_controls(self):
+        f=reconnect.Reconnect('runTest');f._testMethodName='bundled_foot'
+        f.setUp(bundled=True)
+        try:
+            result=f.cli('start','fixture')
+            self.assertEqual(result.returncode,0,result.stderr)
+            terminal,=f.directory.glob('foot-*')
+            stamp=(terminal/'foot').stat().st_ino
+            p=f.begin()
+            x=f.x
+            x.x.XMoveWindow(x.d,x.window,0,0);x.flush()
+            f.type('echo bundled > /tmp/remote/result\n')
+            f.wait(lambda:(f.home/'result').exists() and (f.home/'result').read_text()=='bundled\n')
+
+            def pixel(xpos,ypos):
+                offset=(ypos*1280+xpos)*3
+                return x.image(1280,720)[offset:offset+3].hex()
+
+            f.image('terminal',1280,720)
+            self.assertEqual(pixel(180,60),'ffffff')
+            x.motion(260,61);x.button(3,1);x.button(3,0)
+            f.wait(lambda:pixel(330,64)=='172232')
+            f.image('menu',1280,720)
+            x.key(0xff1b,1);x.key(0xff1b,0)
+            f.wait(lambda:pixel(330,64)=='ffffff')
+            # foot initiates xdg_toplevel.move on the titlebar subsurface
+            # after motion. Keep the button held through the request.
+            x.motion(260,61);x.button(1,1);x.motion(270,65)
+            f.wait(lambda:'REQUEST move accepted' in (f.path/'owner.log').read_text())
+            x.motion(370,145);x.button(1,0)
+            f.wait(lambda:pixel(180,135)=='ffffff')
+            self.assertEqual(pixel(180,60),'204080')
+            f.image('moved',1280,720)
+            # Resize by dragging the right decoration outwards.
+            x.motion(983,250);x.button(1,1)
+            f.wait(lambda:'REQUEST resize accepted' in (f.path/'owner.log').read_text())
+            x.motion(1083,250);x.button(1,0)
+            f.wait(lambda:pixel(1030,270)=='242424')
+            f.image('resized',1280,720)
+            (f.evidence/'first.log').write_bytes((f.path/'owner.log').read_bytes())
+            viewer.Viewer.shortcut(f,'D');f.finish(p);f.logout()
+            self.assertEqual(f.cli('stop','fixture').returncode,0)
+            result=f.cli('start','fixture')
+            self.assertEqual(result.returncode,0,result.stderr)
+            second=f.cli('exec','fixture','--','foot')
+            self.assertEqual(second.returncode,0,second.stderr)
+            f.wait(lambda:'MAP count=2' in (f.path/'owner.log').read_text())
+            self.assertEqual((terminal/'foot').stat().st_ino,stamp)
+            self.assertEqual(f.cli('stop','fixture').returncode,0)
+            (terminal/'run-foot').write_text('exit 0\n')
+            result=f.cli('start','fixture')
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(b'cached foot verification failed',result.stderr)
+            f.status('absent')
+        finally:f.tearDown()
+
     def test_readme_empty_home_default_connect_resume_exec_and_stop(self):
         f=reconnect.Reconnect('runTest');f._testMethodName='docs_empty_home'
         f.setUp()
@@ -97,6 +153,7 @@ class Docs(unittest.TestCase):
             f.children.append(p)
             f.wait_for_viewer(p)
             attached=f.status('attached')
+            self.assertFalse(list(f.directory.glob('foot-*')))
             stamp=(f.installed.stat().st_ino,f.installed.stat().st_mtime_ns)
             f.type('cd\n');f.type('echo half');time.sleep(.15)
             f.image('readme-partial',1280,720)

@@ -14,9 +14,11 @@ The SSH host needs a POSIX shell, readable `/proc` for its own processes,
 GNU coreutils (`uname`, `id`, `stat`, `sha256sum`, `wc`, `dd` supporting
 `iflag=count_bytes,fullblock`, `timeout`, `mktemp`, `base64`, `chmod`, `mv`,
 `rm`, `mkdir`), util-linux `flock`, and a writable executable home filesystem.
-Apps, their libraries and fonts are host-provided. Default app is `foot` on
-the SSH command PATH; an absolute alternate app can follow `--`. Use a UTF-8
-login locale. No PTY, remote build or forwarded Wayland socket is used.
+The default app is `foot`. If it is missing from the SSH command PATH,
+the client supplies static foot, a private configuration and DejaVu Sans Mono.
+First use needs GNU `tar` and `gzip`. This also applies to `-- foot` with no
+arguments, including `exec`. Paths, programs with arguments and other apps
+use the host's installations and dependencies. Use a UTF-8 login locale. No PTY, remote build or forwarded Wayland socket is used.
 
 Keep the home owned by the login account and unwritable by other users.
 `~/.local` and `~/.local/lib` may be 0700, 0750 or 0755; the installation
@@ -79,7 +81,12 @@ its lease; check status and attach again.
 
 Input uses US physical key positions with both press/release edges, modifiers,
 navigation and function keys; IME text is not forwarded. Alt+F1 changes app
-focus. Native apps may request move/resize. The pointer uses aspect-preserving
+focus. Drag a titlebar or border when the application provides one. Alt+left
+drag moves any managed window and Alt+right drag resizes from its bottom right.
+Alt+Space opens Move, Resize and Close for the focused window at the pointer.
+Apps such as foot can also request this menu on a titlebar right-click.
+Choose Move or Resize, move the pointer, then click to finish. Escape dismisses
+the menu or ends placement. The pointer uses aspect-preserving
 nearest-neighbor coordinates; border clicks are ignored. Focus loss and detach
 release held keys/buttons. The output stays 1280×720 at scale 1 regardless of
 window size or display scale; apps choose their own font size.

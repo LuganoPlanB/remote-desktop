@@ -49,6 +49,13 @@ The new ZIPs are in `build/windows-arm64/package/` and
 loopback Paramiko test server on its native platform. Paramiko is a test
 dependency only. See [Windows](docs/windows.md) for PowerShell examples.
 
+Client builds on Linux use `dpkg-deb` to extract the pinned font. The build
+uses the verified Dyne musl x86-64 compiler to link foot statically. Run
+`python3 tools/build-client --fetch-only` to cache SDL and the terminal inputs
+listed in `tools/foot-sources.json`. The Windows builds reuse the Linux build
+tree. macOS consumes `delivery/foot.tar.gz` from the matching Linux release.
+The standalone host builds do not need the terminal toolchain.
+
 The first two commands may download pinned archives. `--offline` makes their
 cache requirement explicit. The optional foot command only populates verified
 test packages; no system install or managed host-build output is created.
@@ -248,7 +255,9 @@ desktop ready for another launch. Managed direct children are reaped.
 The seat uses the embedded US keymap. New windows receive focus; Alt+F1 cycles
 mapped windows, close selects a remaining window, and Alt+Escape is delivered
 to the app. Popups remain within their parent's scene subtree. Move/resize
-requests require a valid pointer-grab serial. The transport-independent owner
+requests require a valid pointer-grab serial for the clicked surface and its
+owning toplevel. Alt+left and Alt+right drags support undecorated windows.
+Alt+Space and application menu requests open the compositor window menu. The transport-independent owner
 operations are declared in `host/desktop.h`; `host/apps.h` exposes asynchronous
 exec outcome notification for the owner.
 

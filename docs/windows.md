@@ -6,8 +6,8 @@ OpenSSH client (`ssh.exe` on PATH). SDL and zlib are linked into the executable.
 There is no installer or separate launcher.
 
 The remote system must be Linux x86-64 with OpenSSH, a POSIX shell, GNU core
-utilities, `flock`, writable shared memory, and an installed Wayland application
-such as foot. For X11 applications the remote machine also needs Xwayland.
+utilities, `flock` and writable shared memory. If foot is missing, the client
+uploads it with a font. First use needs GNU `tar` and `gzip`. For X11 applications the remote machine also needs Xwayland.
 The client uploads its embedded host automatically. Use the same release
 and host digest to resume an existing desktop.
 

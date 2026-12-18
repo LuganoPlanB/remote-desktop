@@ -7,7 +7,7 @@ payload before linking even if timestamps are preserved or an older host is
 selected. Missing or dynamic host binaries fail the build.
 
 `ssh-wayremote --payload-info` prints OS, CPU, protocol, version, original and
-compressed sizes, SHA-256 and host dependency versions as JSON without opening
+compressed sizes, host and terminal archive SHA-256 digests and host dependency versions as JSON without opening
 a window. `--extract-host NEW_PATH [OS CPU]` verifies decompression, size, SHA-256
 and ELF identity before creating a private executable. Existing paths are never
 overwritten. The embedded payload only supports `linux x86_64`. Other targets fail before any
@@ -72,8 +72,9 @@ configuration file, including port and identity settings. No host trust is
 enrolled or bypassed. The client requests no PTY and uses no remote build tools.
 The host needs Linux x86-64, a POSIX shell, coreutils (`uname`, `stat`, `sha256sum`,
 `wc`, `dd` with `iflag=count_bytes,fullblock`, `timeout`, `mktemp`, `base64`),
-util-linux `flock`, and a readable `/proc` for its own processes. Applications,
-fonts and their own runtime dependencies must already be installed on the host.
+util-linux `flock`, and a readable `/proc` for its own processes. The bundled
+terminal needs GNU `tar` and `gzip` on first use. Other applications, fonts and
+their runtime dependencies must already be installed on the host.
 Use a UTF-8 login locale for terminal applications.
 
 The client probes the platform before transmitting any payload bytes. A fixed
@@ -96,6 +97,17 @@ The bootstrap compares the live owner's executable digest through its validated
 status and `/proc/PID/exe`. A different owner version is left running; use its
 matching client to attach or stop it. A damaged cached executable fails closed
 and requires explicit repair. There is no automatic desktop restart or takeover.
+
+For a new default desktop or a bare `-- foot`, the bootstrap checks the remote
+PATH first. When foot is absent it requests `SWRBOOT/1 foot`. The client sends
+`SWRFOOT/1 SHA256 SIZE MANIFEST_SHA256` and only sends the archive if requested
+with `SWRBOOT/1 foot-upload`. The bootstrap verifies size and SHA-256 before
+extracting into a private staging directory. It verifies the manifest digest
+and all listed files before publishing `foot-SHA256` and on reuse. A failed
+verification stops the launch. The package includes a static Linux x86-64 foot,
+a private font configuration, DejaVu Sans Mono and notices. It uses
+`xterm-256color` and starts the remote user's shell. The standalone host and
+local relay use host-installed apps.
 
 After the setup marker, the same SSH channel carries the existing relay records
 and SIXEL+ stream. Bounded startup chatter is routed to stderr; image data is
