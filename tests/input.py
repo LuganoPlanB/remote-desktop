@@ -216,6 +216,38 @@ class Input(unittest.TestCase):
         self.screenshot('reattached-drag-cancelled',[(2,40,50,160,100,False),(1,180,170,200,130,False)],(500,500))
         self.shortcut('q');code,err=self.finish(p);self.assertEqual(code,0,err)
 
+    def test_undecorated_window_shortcuts_and_menu(self):
+        self.app(start=True);p=self.attach()
+        self.point(100,120)
+        self.x.key(0xffe9,1)
+        self.x.button(1,1);self.point(200,200);self.x.button(1,0)
+        self.screenshot('alt-move',[(1,140,130,160,100,False)],(200,200))
+        self.x.button(3,1);self.point(240,230);self.x.button(3,0)
+        self.x.key(0xffe9,0)
+        self.wait(lambda:'CONFIGURE 200x130' in self.log())
+        self.screenshot('alt-resize',[(1,140,130,200,130,False)],(240,230))
+
+        def menu():
+            self.point(200,170)
+            self.x.key(0xffe9,1);self.x.type(' ');self.x.key(0xffe9,0)
+            self.wait(lambda:bytes.fromhex('172232')*80 in self.x.image(1280,720))
+
+        menu()
+        self.point(230,190);self.x.button(1,1);self.x.button(1,0)
+        self.point(270,230);self.x.button(1,1);self.x.button(1,0)
+        self.screenshot('menu-move',[(1,180,170,200,130,False)],(270,230))
+        menu()
+        self.point(230,220);self.x.button(1,1);self.x.button(1,0)
+        self.point(270,250);self.x.button(1,1);self.x.button(1,0)
+        self.wait(lambda:'CONFIGURE 240x160' in self.log())
+        self.screenshot('menu-resize',[(1,180,170,240,160,False)],(270,250))
+        self.assertNotIn('BUTTON ',self.log())
+        self.assertNotIn('KEY 57 ',self.log())
+        menu()
+        self.point(230,255);self.x.button(1,1);self.x.button(1,0)
+        self.wait(lambda:'CLOSE' in self.log())
+        self.shortcut('q');code,err=self.finish(p);self.assertEqual(code,0,err)
+
     def test_surface_destruction_cancels_ordinary_drag(self):
         self.app(start=True);p=self.attach();self.point(100,120);self.x.button(1,1)
         self.wait(lambda:'BUTTON 272 1' in self.log())

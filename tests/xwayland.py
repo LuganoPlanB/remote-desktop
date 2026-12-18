@@ -85,6 +85,25 @@ class Xwayland(windows.Windows):
         self.assertIn('remaining=0',self.read_log())
         self.assertIn('tracking_failed=0',self.read_log())
 
+    def test_alt_drags_on_undecorated_x11_window(self):
+        process=self.start()
+        self.xspawn()
+        self.pixel(80,90,'cc2200')
+        self.command('motion',90,110)
+        self.command('key',56,1)
+        self.command('button',272,1)
+        self.command('motion',190,190)
+        self.command('button',272,0)
+        self.wait_for(lambda:'CONFIGURE 140,130 160x100' in self.app_log('x'))
+        self.command('button',273,1)
+        self.command('motion',230,220)
+        self.command('button',273,0)
+        self.command('key',56,0)
+        self.wait_for(lambda:'CONFIGURE 140,130 200x130' in self.app_log('x'))
+        self.pixel(320,245,'cc2200')
+        self.assertNotIn('BUTTON ',self.app_log('x'))
+        self.stop(process)
+
     def test_opt_out_and_missing_runtime_preserve_wayland_and_clear_display(self):
         for mode in ('disabled','missing'):
             with self.subTest(mode=mode):
