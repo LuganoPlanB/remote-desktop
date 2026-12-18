@@ -3,6 +3,7 @@
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
 #include "desktop.h"
+#include "menu.h"
 #include "apps.h"
 #include "capture.h"
 #include "cursor.h"
@@ -61,11 +62,14 @@ struct desktop {
     unsigned held_count;
     struct wlr_surface *pointer_grab_surface;
     struct wl_listener pointer_grab_destroy, pointer_grab_unmap;
-    double pointer_origin_x, pointer_origin_y;
+    double pointer_origin_x, pointer_origin_y, press_x, press_y;
+    uint32_t menu_serial, menu_time, alt_button;
     struct wl_event_source *capture_retry;
     unsigned capture_attempts, test_read_failures;
     struct wl_list windows;
     struct window *focused, *grabbed;
+    struct window_menu menu;
+    bool placing, space_consumed, escape_consumed, consumed[8];
     double pointer_x, pointer_y, grab_x, grab_y;
     struct wlr_box grab_box;
     uint32_t resize_edges;
@@ -126,7 +130,7 @@ struct window {
     struct wlr_xwayland_surface *x11;
     struct wl_listener associate, dissociate, configure, geometry, tree_destroy;
     struct wlr_scene_tree *tree;
-    struct wl_listener map, unmap, commit, destroy, move, resize, maximize, fullscreen;
+    struct wl_listener map, unmap, commit, destroy, move, resize, maximize, fullscreen, menu;
 };
 static uint32_t milliseconds(void) {
     struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
@@ -141,6 +145,9 @@ static void activate_window(struct window *window, bool active) {
 }
 static void focus_window(struct desktop *desktop, struct window *window) {
     if (desktop->focused == window) return;
+    desktop->menu_serial = 0;
+    menu_dismiss(&desktop->menu);
+    if (desktop->placing) { desktop->placing=false; desktop->grabbed=NULL; }
     if (desktop->focused) activate_window(desktop->focused, false);
     desktop->focused = window;
     if (!window) { wlr_seat_keyboard_clear_focus(desktop->seat); return; }
@@ -153,11 +160,52 @@ static void focus_window(struct desktop *desktop, struct window *window) {
     const char *title = window->x11 ? window->x11->title : window->xdg->title;
     printf("FOCUS title=%s\n", title ? title : "");
 }
+static bool managed(struct window *window) {
+    return window && window->tree && (!window->x11 || !window->x11->override_redirect);
+}
+static void open_menu(struct desktop *desktop) {
+    if (!managed(desktop->focused) || desktop->grabbed) return;
+    desktop->menu_serial = 0;
+    menu_open(&desktop->menu, &desktop->scene->tree, desktop->pointer_x, desktop->pointer_y, WIDTH, HEIGHT);
+}
+static void begin_move(struct window *window) {
+    struct desktop *desktop = window->desktop;
+    desktop->grabbed = window; desktop->moving = true;
+    /* A client may wait for motion before requesting an interactive drag. */
+    desktop->grab_x = (desktop->pointer_grab_surface ? desktop->press_x : desktop->pointer_x) - window->tree->node.x;
+    desktop->grab_y = (desktop->pointer_grab_surface ? desktop->press_y : desktop->pointer_y) - window->tree->node.y;
+    puts("REQUEST move accepted");
+}
+static void begin_resize(struct window *window, uint32_t edges) {
+    struct desktop *desktop = window->desktop;
+    desktop->grabbed = window; desktop->moving = false; desktop->resize_edges = edges;
+    /* The XDG scene tree already accounts for the decoration offset. */
+    struct wlr_box box = {window->tree->node.x, window->tree->node.y,
+        window->x11 ? window->x11->width : window->xdg->base->geometry.width,
+        window->x11 ? window->x11->height : window->xdg->base->geometry.height};
+    desktop->grab_box = box;
+    desktop->grab_x = (desktop->pointer_grab_surface ? desktop->press_x : desktop->pointer_x) - (box.x + ((edges & WLR_EDGE_RIGHT) ? box.width : 0));
+    desktop->grab_y = (desktop->pointer_grab_surface ? desktop->press_y : desktop->pointer_y) - (box.y + ((edges & WLR_EDGE_BOTTOM) ? box.height : 0));
+    puts("REQUEST resize accepted");
+}
 void desktop_key(struct desktop *desktop, uint32_t key, bool pressed) {
     if (key>=768 || desktop->held_keys[key]==pressed || (pressed && desktop->held_count>=32)) return;
     desktop->held_keys[key]=pressed;
     if (pressed) desktop->held_count++; else desktop->held_count--;
     uint32_t time = milliseconds();
+    bool alt = wlr_keyboard_get_modifiers(&desktop->keyboard) & WLR_MODIFIER_ALT;
+    if (key == 57 && ((pressed && alt && managed(desktop->focused) &&
+            !desktop->pointer_grab_surface && !desktop->grabbed) || desktop->space_consumed)) {
+        desktop->space_consumed = pressed;
+        if (pressed) open_menu(desktop);
+        return;
+    }
+    if (key == 1 && ((pressed && (desktop->menu.node || desktop->placing)) || desktop->escape_consumed)) {
+        desktop->escape_consumed = pressed;
+        menu_dismiss(&desktop->menu);
+        desktop->placing=false; desktop->grabbed=NULL;
+        return;
+    }
     bool shortcut = key == 59 && ((pressed &&
         (wlr_keyboard_get_modifiers(&desktop->keyboard) & WLR_MODIFIER_ALT)) || desktop->f1_consumed);
     if (shortcut) {
@@ -195,6 +243,10 @@ static struct window *window_at(struct desktop *desktop, struct wlr_surface **su
 void desktop_pointer_motion(struct desktop *desktop, double x, double y) {
     if (!show_cursor(desktop,(int)x,(int)y)) return;
     desktop->pointer_x=x;desktop->pointer_y=y;
+    if (desktop->menu.node) {
+        menu_motion(&desktop->menu, x, y);
+        return;
+    }
     if (desktop->grabbed) {
         struct window *window = desktop->grabbed;
         if (desktop->moving) {
@@ -213,8 +265,7 @@ void desktop_pointer_motion(struct desktop *desktop, double x, double y) {
                 wlr_scene_node_set_position(&window->tree->node, left, top);
                 wlr_xwayland_surface_configure(window->x11, left, top, right-left, bottom-top);
             } else {
-                wlr_scene_node_set_position(&window->tree->node, left - window->xdg->base->geometry.x,
-                    top - window->xdg->base->geometry.y);
+                wlr_scene_node_set_position(&window->tree->node, left, top);
                 wlr_xdg_toplevel_set_size(window->xdg, right - left, bottom - top);
             }
         }
@@ -241,6 +292,8 @@ static void pointer_grab_destroy(struct wl_listener *listener,void *data) {
     struct desktop *desktop=wl_container_of(listener,desktop,pointer_grab_destroy);
     cancel_pointer_grab(desktop);desktop->grabbed=NULL;desktop->moving=false;
     memset(desktop->held_buttons,0,sizeof(desktop->held_buttons));
+    memset(desktop->consumed,0,sizeof(desktop->consumed));
+    desktop->menu_serial=0;
     wlr_seat_pointer_clear_focus(desktop->seat);
 }
 static void pointer_grab_unmap(struct wl_listener *listener,void *data) {
@@ -248,18 +301,57 @@ static void pointer_grab_unmap(struct wl_listener *listener,void *data) {
     struct desktop *desktop=wl_container_of(listener,desktop,pointer_grab_unmap);
     cancel_pointer_grab(desktop);desktop->grabbed=NULL;desktop->moving=false;
     memset(desktop->held_buttons,0,sizeof(desktop->held_buttons));
+    memset(desktop->consumed,0,sizeof(desktop->consumed));
+    desktop->menu_serial=0;
     wlr_seat_pointer_end_grab(desktop->seat);
     wlr_seat_pointer_clear_focus(desktop->seat);
 }
 void desktop_pointer_button(struct desktop *desktop, uint32_t button, bool pressed) {
     if (button<272 || button>=280 || desktop->held_buttons[button-272]==pressed) return;
     desktop->held_buttons[button-272]=pressed;
+    if (pressed) desktop->menu_serial=0;
+    if (!pressed && desktop->consumed[button-272]) {
+        desktop->consumed[button-272]=false;
+        if (button==desktop->alt_button) {
+            desktop->alt_button=0;
+            desktop->grabbed=NULL;
+        }
+        desktop_pointer_motion(desktop,desktop->pointer_x,desktop->pointer_y);
+        return;
+    }
+    if (pressed && (desktop->menu.node || desktop->placing)) {
+        enum menu_action action = desktop->menu.hover;
+        menu_dismiss(&desktop->menu);
+        desktop->consumed[button-272]=true;
+        desktop->placing=false; desktop->grabbed=NULL;
+        if (button==272 && managed(desktop->focused)) {
+            if (action==MENU_CLOSE) desktop_close_focused(desktop);
+            if (action==MENU_MOVE) begin_move(desktop->focused);
+            if (action==MENU_RESIZE) begin_resize(desktop->focused,WLR_EDGE_RIGHT|WLR_EDGE_BOTTOM);
+            desktop->placing = desktop->grabbed != NULL;
+        }
+        return;
+    }
+    if (pressed && desktop->grabbed && !desktop->pointer_grab_surface) {
+        desktop->consumed[button-272]=true;
+        return;
+    }
     if (pressed && !desktop->pointer_grab_surface) {
         struct wlr_surface *surface = NULL; double sx, sy;
         struct window *window = window_at(desktop, &surface, &sx, &sy);
         if (window) {
             focus_window(desktop, window);
+            if (managed(window) && (button==272 || button==273) &&
+                    (wlr_keyboard_get_modifiers(&desktop->keyboard) & WLR_MODIFIER_ALT)) {
+                desktop->consumed[button-272]=true;
+                desktop->alt_button=button;
+                if (button==272) begin_move(window);
+                else begin_resize(window,WLR_EDGE_RIGHT|WLR_EDGE_BOTTOM);
+                return;
+            }
             desktop->pointer_grab_surface=surface;
+            desktop->press_x=desktop->pointer_x;
+            desktop->press_y=desktop->pointer_y;
             desktop->pointer_origin_x=desktop->pointer_x-sx;desktop->pointer_origin_y=desktop->pointer_y-sy;
             desktop->pointer_grab_destroy.notify=pointer_grab_destroy;
             desktop->pointer_grab_unmap.notify=pointer_grab_unmap;
@@ -267,24 +359,38 @@ void desktop_pointer_button(struct desktop *desktop, uint32_t button, bool press
             wl_signal_add(&surface->events.unmap,&desktop->pointer_grab_unmap);
         }
     }
-    wlr_seat_pointer_notify_button(desktop->seat, milliseconds(), button,
+    uint32_t serial=wlr_seat_pointer_notify_button(desktop->seat, milliseconds(), button,
         pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+    /* A quick click can be released before show_window_menu arrives. Bind
+     * the serial to this focus and validate the original grab while held. */
+    struct wlr_surface *origin=desktop->pointer_grab_surface;
+    if (pressed && origin && managed(desktop->focused) &&
+            wlr_surface_get_root_surface(origin)==window_surface(desktop->focused) &&
+            wlr_seat_validate_pointer_grab_serial(desktop->seat,origin,serial)) {
+        desktop->menu_serial=serial;
+        desktop->menu_time=milliseconds();
+    }
     wlr_seat_pointer_notify_frame(desktop->seat);
     bool held=false;for (unsigned b=0;b<8;b++)held|=desktop->held_buttons[b];
     if (!held) { cancel_pointer_grab(desktop);desktop->grabbed = NULL; desktop_pointer_motion(desktop, desktop->pointer_x, desktop->pointer_y); }
 }
 void desktop_pointer_axis(struct desktop *desktop, unsigned axis, int value120) {
+    if (desktop->menu.node || desktop->placing) return;
     wlr_seat_pointer_notify_axis(desktop->seat,milliseconds(),axis,value120*15.0/120.0,
         value120,WL_POINTER_AXIS_SOURCE_WHEEL,WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
     wlr_seat_pointer_notify_frame(desktop->seat);
 }
 void desktop_input_reset(struct desktop *desktop) {
+    menu_dismiss(&desktop->menu);
+    desktop->placing=false;
     desktop->grabbed=NULL;desktop->moving=false;
     for (unsigned key=0;key<768;key++) if (desktop->held_keys[key]) desktop_key(desktop,key,false);
     for (unsigned button=0;button<8;button++) if (desktop->held_buttons[button]) desktop_pointer_button(desktop,272+button,false);
     wlr_seat_pointer_end_grab(desktop->seat);
     cancel_pointer_grab(desktop);
     wlr_seat_pointer_clear_focus(desktop->seat);
+    desktop->menu_serial=0;
+    desktop->alt_button=0;
     desktop->f1_consumed=false;
 }
 void desktop_close_focused(struct desktop *desktop) {
@@ -296,27 +402,38 @@ void desktop_close_focused(struct desktop *desktop) {
 int desktop_spawn(struct desktop *desktop, char *const argv[], pid_t *pid) {
     return apps_spawn(&desktop->apps, argv, pid);
 }
+static bool valid_grab(struct window *window, struct wlr_seat_client *seat, uint32_t serial) {
+    struct desktop *desktop = window->desktop;
+    struct wlr_surface *origin = desktop->pointer_grab_surface;
+    /* A client-side titlebar or border may be a subsurface. Validate the
+     * actual grab as well as its ownership by this exact toplevel. */
+    return origin && desktop->focused==window && seat==desktop->seat->pointer_state.focused_client &&
+        wlr_surface_get_root_surface(origin)==window_surface(window) &&
+        wlr_seat_validate_pointer_grab_serial(desktop->seat,origin,serial);
+}
 static void request_move(struct wl_listener *listener, void *data) {
     struct window *window = wl_container_of(listener, window, move);
     struct wlr_xdg_toplevel_move_event *event = data;
-    struct desktop *desktop = window->desktop;
-    if (!wlr_seat_validate_pointer_grab_serial(desktop->seat, window->xdg->base->surface, event->serial)) return;
-    desktop->grabbed = window; desktop->moving = true;
-    desktop->grab_x = desktop->pointer_x - window->tree->node.x;
-    desktop->grab_y = desktop->pointer_y - window->tree->node.y;
-    puts("REQUEST move accepted");
+    if (valid_grab(window,event->seat,event->serial)) {
+        begin_move(window);
+        desktop_pointer_motion(window->desktop,window->desktop->pointer_x,window->desktop->pointer_y);
+    }
 }
 static void request_resize(struct wl_listener *listener, void *data) {
     struct window *window = wl_container_of(listener, window, resize);
     struct wlr_xdg_toplevel_resize_event *event = data;
-    struct desktop *desktop = window->desktop;
-    if (!wlr_seat_validate_pointer_grab_serial(desktop->seat, window->xdg->base->surface, event->serial)) return;
-    desktop->grabbed = window; desktop->moving = false; desktop->resize_edges = event->edges;
-    desktop->grab_box = window->xdg->base->geometry;
-    desktop->grab_box.x += window->tree->node.x; desktop->grab_box.y += window->tree->node.y;
-    desktop->grab_x = desktop->pointer_x - (desktop->grab_box.x + ((event->edges & WLR_EDGE_RIGHT) ? desktop->grab_box.width : 0));
-    desktop->grab_y = desktop->pointer_y - (desktop->grab_box.y + ((event->edges & WLR_EDGE_BOTTOM) ? desktop->grab_box.height : 0));
-    puts("REQUEST resize accepted");
+    if (valid_grab(window,event->seat,event->serial)) {
+        begin_resize(window,event->edges);
+        desktop_pointer_motion(window->desktop,window->desktop->pointer_x,window->desktop->pointer_y);
+    }
+}
+static void request_menu(struct wl_listener *listener, void *data) {
+    struct window *window = wl_container_of(listener, window, menu);
+    struct wlr_xdg_toplevel_show_window_menu_event *event = data;
+    struct desktop *desktop=window->desktop;
+    if (desktop->focused==window && event->seat==desktop->seat->pointer_state.focused_client &&
+            desktop->menu_serial && desktop->menu_serial==event->serial &&
+            milliseconds()-desktop->menu_time < 1000) open_menu(desktop);
 }
 static void request_maximize(struct wl_listener *listener, void *data) {
     (void)data;
@@ -346,6 +463,9 @@ static void window_unmap(struct wl_listener *listener, void *data) {
     wl_list_remove(&window->link); wl_list_init(&window->link);
     if (desktop->grabbed == window) desktop->grabbed = NULL;
     if (desktop->focused == window) {
+        menu_dismiss(&desktop->menu);
+        desktop->placing=false;
+        desktop->menu_serial=0;
         desktop->focused = NULL;
         if (!wl_list_empty(&desktop->windows)) {
             struct window *next = wl_container_of(desktop->windows.next, next, link);
@@ -369,6 +489,7 @@ static void window_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&window->commit.link);
     wl_list_remove(&window->destroy.link);
     wl_list_remove(&window->move.link); wl_list_remove(&window->resize.link);
+    wl_list_remove(&window->menu.link);
     wl_list_remove(&window->maximize.link); wl_list_remove(&window->fullscreen.link);
     /* The scene xdg helper owns its nodes and destroys them with the surface. */
     free(window);
@@ -397,6 +518,8 @@ static void new_toplevel(struct wl_listener *listener, void *data) {
     wl_signal_add(&window->xdg->events.destroy, &window->destroy);
     window->move.notify = request_move; wl_signal_add(&window->xdg->events.request_move, &window->move);
     window->resize.notify = request_resize; wl_signal_add(&window->xdg->events.request_resize, &window->resize);
+    window->menu.notify = request_menu;
+    wl_signal_add(&window->xdg->events.request_show_window_menu, &window->menu);
     window->maximize.notify = request_maximize; wl_signal_add(&window->xdg->events.request_maximize, &window->maximize);
     window->fullscreen.notify = request_fullscreen; wl_signal_add(&window->xdg->events.request_fullscreen, &window->fullscreen);
 }
@@ -418,21 +541,14 @@ static void x11_move(struct wl_listener *listener, void *data) {
     struct window *window = wl_container_of(listener, window, move);
     struct desktop *desktop = window->desktop;
     if (!window->tree || desktop->focused != window || !desktop->held_buttons[0]) return;
-    desktop->grabbed = window; desktop->moving = true;
-    desktop->grab_x = desktop->pointer_x - window->tree->node.x;
-    desktop->grab_y = desktop->pointer_y - window->tree->node.y;
-    puts("REQUEST move accepted");
+    begin_move(window);
 }
 static void x11_resize(struct wl_listener *listener, void *data) {
     struct window *window = wl_container_of(listener, window, resize);
     struct wlr_xwayland_resize_event *event = data;
     struct desktop *desktop = window->desktop;
     if (!window->tree || desktop->focused != window || !desktop->held_buttons[0]) return;
-    desktop->grabbed = window; desktop->moving = false; desktop->resize_edges = event->edges;
-    desktop->grab_box = (struct wlr_box){window->x11->x, window->x11->y, window->x11->width, window->x11->height};
-    desktop->grab_x = desktop->pointer_x - (desktop->grab_box.x + ((event->edges & WLR_EDGE_RIGHT) ? desktop->grab_box.width : 0));
-    desktop->grab_y = desktop->pointer_y - (desktop->grab_box.y + ((event->edges & WLR_EDGE_BOTTOM) ? desktop->grab_box.height : 0));
-    puts("REQUEST resize accepted");
+    begin_resize(window,event->edges);
 }
 static void x11_tree_destroy(struct wl_listener *listener, void *data) {
     (void)data;

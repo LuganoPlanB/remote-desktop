@@ -43,6 +43,8 @@ host/cursor.h
 host/desktop.c
 host/desktop.h
 host/main.c
+host/menu.c
+host/menu.h
 host/owner.c
 host/owner.h
 host/relay.c

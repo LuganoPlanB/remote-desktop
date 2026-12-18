@@ -61,7 +61,10 @@ viewport. Hit coordinates select the same source pixel as nearest-neighbor
 rendering, including fractional scaling. Border presses are ignored; a held
 button's release is always delivered. Ordinary drags retain surface focus
 until the final held button is released, including across popups and empty
-background. Applications can request interactive move and resize. The host
+background. Applications can request interactive move and resize from their
+main surface or a decoration subsurface. Alt+left drag moves and Alt+right
+drag resizes managed windows even without decorations. Alt+Space opens
+the window menu. The host
 uses a wlr_cursor with the built-in software arrow, visible after first motion.
 Focus loss, minimize and lease termination release all held keys/buttons and
 cancel grabs. Surface unmap/destruction cancels its pointer drag.
