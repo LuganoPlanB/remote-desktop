@@ -31,6 +31,7 @@
     "name": "libdrm",
     "version": "2.4.129",
     "url": "https://dri.freedesktop.org/libdrm/libdrm-2.4.129.tar.xz",
+    "mirror": "https://sources.buildroot.net/libdrm/libdrm-2.4.129.tar.xz",
     "file": "libdrm-2.4.129.tar.xz",
     "sha256": "5978183f978d697e26a50ba066174964efb0ab97caa1ecaa1b861fbe5ddf77dc"
   },
@@ -45,6 +46,7 @@
     "name": "pixman",
     "version": "0.46.4",
     "url": "https://cairographics.org/releases/pixman-0.46.4.tar.gz",
+    "mirror": "https://deb.debian.org/debian/pool/main/p/pixman/pixman_0.46.4.orig.tar.gz",
     "file": "pixman-0.46.4.tar.gz",
     "sha256": "d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c"
   },
@@ -80,6 +82,7 @@
     "name": "xcb-proto",
     "version": "1.17.0",
     "url": "https://xcb.freedesktop.org/dist/xcb-proto-1.17.0.tar.xz",
+    "mirror": "https://sources.buildroot.net/xcb-proto/xcb-proto-1.17.0.tar.xz",
     "file": "xcb-proto-1.17.0.tar.xz",
     "sha256": "2c1bacd2110f4799f74de6ebb714b94cf6f80fb112316b1219480fd22562148c"
   },
@@ -87,6 +90,7 @@
     "name": "xcb",
     "version": "1.17.0",
     "url": "https://xcb.freedesktop.org/dist/libxcb-1.17.0.tar.xz",
+    "mirror": "https://sources.buildroot.net/libxcb/libxcb-1.17.0.tar.xz",
     "file": "libxcb-1.17.0.tar.xz",
     "sha256": "599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55"
   },
@@ -94,6 +98,7 @@
     "name": "xcb-util-wm",
     "version": "0.4.2",
     "url": "https://xcb.freedesktop.org/dist/xcb-util-wm-0.4.2.tar.xz",
+    "mirror": "https://sources.buildroot.net/xcb-util-wm/xcb-util-wm-0.4.2.tar.xz",
     "file": "xcb-util-wm-0.4.2.tar.xz",
     "sha256": "62c34e21d06264687faea7edbf63632c9f04d55e72114aa4a57bb95e4f888a0b"
   }

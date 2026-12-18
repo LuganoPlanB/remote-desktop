@@ -162,6 +162,7 @@ class Dependencies(unittest.TestCase):
         root = Path(directory)
         (root / 'tools').mkdir()
         row = dict(name='demo', version='1', file='demo.tar', url='https://example.invalid/demo.tar',
+                   mirror='https://mirror.invalid/demo.tar',
                    sha256=hashlib.sha256(body).hexdigest())
         (root / 'tools/sources.json').write_text(json.dumps([row]))
         return root
@@ -176,7 +177,8 @@ class Dependencies(unittest.TestCase):
             with mock.patch.object(builder, 'ROOT', root), mock.patch('time.sleep'), \
                     mock.patch('urllib.request.urlopen', side_effect=failures) as fetch:
                 paths = builder.sources(root / 'cache', root / 'src', False)
-                self.assertEqual(fetch.call_count, 2)
+                self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                                 ['https://example.invalid/demo.tar', 'https://mirror.invalid/demo.tar'])
                 self.assertTrue((paths['demo'] / 'file').is_file())
                 builder.sources(root / 'cache', root / 'src', True)
                 self.assertEqual(fetch.call_count, 2)
