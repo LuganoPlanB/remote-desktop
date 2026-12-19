@@ -119,14 +119,20 @@ class Owner(unittest.TestCase):
         return process, pid
 
     def test_racing_creation_has_one_owner_socket_app_and_generation(self):
+        self.env['WLR_XWAYLAND'] = '/absent-Xwayland'
         processes = [subprocess.Popen([BINARY, 'start', '--', CLIENT, str(self.root / 'app.log'), '1', 'none'],
-                     env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(12)]
+                     env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(12)]
         self.launchers.extend(processes)
         outputs = []
+        diagnostics = []
         for process in processes:
-            text = process.communicate(timeout=10)[0]
-            self.assertEqual(process.returncode, 0, text)
+            text, error = process.communicate(timeout=10)
+            self.assertEqual(process.returncode, 0, error)
             outputs.append(text)
+            if error:
+                diagnostics.append(error)
+        self.assertEqual(len(diagnostics), 1, diagnostics)
+        self.assertIn('Xwayland executable not found', diagnostics[0])
         self.assertEqual(len(set(outputs)), 1, outputs)
         pid = int(re.search(r'pid=(\d+)', outputs[0])[1]); self.pids.add(pid)
         self.wait(lambda: (self.root / 'app.log').exists())
@@ -264,6 +270,8 @@ class Owner(unittest.TestCase):
         self.end(pid)
 
     def test_stale_socket_with_twelve_simultaneous_starts(self):
+        # An explicit opt-out must keep even the creating launcher quiet.
+        self.env['SSH_WAYREMOTE_XWAYLAND'] = '0'
         self.path.mkdir(mode=0o700)
         for _ in range(8):
             stale = socket.socket(socket.AF_UNIX); stale.bind(str(self.path / 'control')); stale.close()

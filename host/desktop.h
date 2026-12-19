@@ -11,9 +11,15 @@ struct wlr_scene_tree *desktop_popup_parent(struct wlr_surface *surface);
 const struct capture *desktop_snapshot(struct desktop *desktop);
 unsigned desktop_callbacks(struct desktop *desktop);
 struct wl_display;
+/* One-byte readiness offers on the private owner/launcher socket. */
+enum desktop_ready {
+    DESKTOP_READY = 'R',
+    DESKTOP_NO_XWAYLAND = 'X',
+    DESKTOP_NO_XDISPLAY = 'D',
+};
 struct desktop_hooks {
     bool (*setup)(struct desktop *, struct wl_display *, void *);
-    void (*ready)(void *);
+    void (*ready)(void *, enum desktop_ready);
     void (*finish)(void *);
     void (*exec_result)(void *, pid_t, int);
     void *data;

@@ -136,6 +136,18 @@ SetEnv LANG=C.UTF-8
             (tools/name).symlink_to(shutil.which(name))
         self.restart_with_path(tools,system=False)
 
+    def test_missing_xwayland_warns_only_at_creation(self):
+        with self.server_config.open('a') as config:
+            config.write('SetEnv WLR_XWAYLAND=/absent-Xwayland\n')
+        self.restart_with_path('/usr/bin')
+        result = self.cli('start', 'fixture', '--', '/bin/sleep', '600')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'Xwayland executable not found', result.stderr)
+        self.assertIn(b'detached instance=', result.stdout)
+        again = self.cli('start', 'fixture')
+        self.assertEqual(again.stdout, result.stdout)
+        self.assertEqual(again.stderr, b'')
+
     def test_corrupt_or_interrupted_terminal_never_published(self):
         self.restrict_to_bootstrap_tools()
         self.assertEqual(self.cli('status','fixture').returncode,0)

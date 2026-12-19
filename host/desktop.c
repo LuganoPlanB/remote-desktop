@@ -55,6 +55,7 @@ struct desktop {
     struct wlr_keyboard keyboard;
     struct app_manager apps;
     struct wlr_xwayland *xwayland;
+    enum desktop_ready startup_status;
     struct wl_listener new_xsurface;
     struct capture capture;
     struct wlr_cursor *cursor;
@@ -718,7 +719,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
     desktop->callbacks++;
     if (!desktop->ready && desktop_snapshot(desktop) && !desktop->failed && !desktop->initial_pending) {
         desktop->ready = true;
-        if (desktop->hooks) desktop->hooks->ready(desktop->hooks->data);
+        if (desktop->hooks) desktop->hooks->ready(desktop->hooks->data, desktop->startup_status);
         printf("READY wayland=wayremote-0 size=1280x720 scale=1 outputs=1 pid=%ld\n", (long)getpid());
     }
 }
@@ -865,13 +866,7 @@ static bool executable_file(const char *path) {
     struct stat info;
     return stat(path, &info) == 0 && S_ISREG(info.st_mode) && access(path, X_OK) == 0;
 }
-static char *xwayland_executable(void) {
-    const char *name = getenv("WLR_XWAYLAND");
-    if (!name) name = "Xwayland";
-    if (!name[0]) return NULL;
-    if (strchr(name, '/')) return executable_file(name) ? realpath(name, NULL) : NULL;
-    const char *path = getenv("PATH");
-    if (!path) path = "/usr/bin:/bin";
+static char *search_executable(const char *path, const char *name) {
     for (const char *entry = path;;) {
         const char *end = strchr(entry, ':');
         size_t length = end ? (size_t)(end-entry) : strlen(entry);
@@ -885,6 +880,28 @@ static char *xwayland_executable(void) {
         entry = end+1;
     }
     return NULL;
+}
+static char *xwayland_executable(void) {
+    const char *override = getenv("WLR_XWAYLAND");
+    const char *name = override ? override : "Xwayland";
+    if (!name[0]) return NULL;
+    if (strchr(name, '/')) return executable_file(name) ? realpath(name, NULL) : NULL;
+    const char *path = getenv("PATH");
+    char *found = search_executable(path ? path : "/usr/bin:/bin", name);
+    if (found || override) return found;
+
+    /* sshd often supplies a smaller PATH than the interactive shell. Resolve
+     * only the server here, leaving the application's own PATH unchanged. */
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        char local[4096];
+        int n = snprintf(local, sizeof(local), "%s/.local/bin/Xwayland", home);
+        if (n > 0 && n < (int)sizeof(local) && executable_file(local)) {
+            found = realpath(local, NULL);
+            if (found) return found;
+        }
+    }
+    return search_executable("/usr/local/bin:/usr/bin:/bin:/usr/libexec:/usr/lib/xorg:/run/current-system/sw/bin", name);
 }
 /* Read on desktop creation, including an SSH-deployed owner. Environment wins
  * over the per-account setting; attaching never changes an existing desktop. */
@@ -906,7 +923,7 @@ static int xwayland_enabled(void) {
 }
 int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     int baseline_fds = count_fds();
-    struct desktop desktop = {.control_fd = -1, .hooks = hooks};
+    struct desktop desktop = {.control_fd = -1, .hooks = hooks, .startup_status = DESKTOP_READY};
     capture_init(&desktop.capture, WIDTH, HEIGHT);
     wl_list_init(&desktop.windows);
     char **startup = NULL;
@@ -994,6 +1011,8 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
         char *executable = xwayland_executable();
         if (executable && setenv("WLR_XWAYLAND", executable, 1) == 0)
             desktop.xwayland = wlr_xwayland_create(desktop.display, compositor, true);
+        if (!desktop.xwayland)
+            desktop.startup_status = executable ? DESKTOP_NO_XDISPLAY : DESKTOP_NO_XWAYLAND;
         free(executable);
         if (desktop.xwayland) {
             wlr_xwayland_set_seat(desktop.xwayland, desktop.seat);
@@ -1002,7 +1021,8 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
             desktop.apps.external_child = &desktop.xwayland->server->pid;
             desktop.apps.xdisplay = desktop.xwayland->display_name;
             printf("XWAYLAND lazy display=%s\n", desktop.apps.xdisplay);
-        } else puts("XWAYLAND unavailable");
+        } else puts(desktop.startup_status == DESKTOP_NO_XWAYLAND ?
+                    "XWAYLAND unavailable (executable not found)" : "XWAYLAND unavailable (display reservation failed)");
     } else puts("XWAYLAND disabled");
     desktop.apps.exec_result = initial_exec_result; desktop.apps.result_data = &desktop;
     const float color[4] = {32.0f / 255, 64.0f / 255, 128.0f / 255, 1};

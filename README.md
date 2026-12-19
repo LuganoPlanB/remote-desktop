@@ -29,8 +29,11 @@ See [BUILD.md](BUILD.md) to build from source.
 The host needs OpenSSH, GNU utilities, `flock` and a UTF-8 login locale.
 The client prefers the remote `foot`. If it is missing, the client uploads
 a static copy with DejaVu Sans Mono on first use. Unpacking needs GNU `tar`
-and `gzip`. No remote build, GPU or existing desktop is needed. X11 applications use the host’s optional Xwayland automatically;
-native Wayland applications work without it. See the [operator guide](docs/operator.md) for precise prerequisites.
+and `gzip`. No remote build, GPU or existing desktop is needed. For X11 apps
+such as `xeyes`, install Xwayland on the remote host before creating the desktop.
+Foot and its shell inherit the private `DISPLAY` automatically. Native Wayland
+applications work without Xwayland. See “X11 applications” in the
+[operator guide](docs/operator.md).
 
 Your host must retain user processes and `/tmp/ssh-wayremote-UID` after the last
 SSH logout. Hosts that reap them need an administrator-provided persistent user

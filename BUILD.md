@@ -150,7 +150,8 @@ No libinput, GBM, Vulkan or GL libraries are needed. Xwayland support is enabled
 with pinned static Xau, XCB and xcb-util-wm archives; xorgproto and xcb-proto
 provide build definitions. The generated xwayland.pc describes the listenfd
 runtime contract (Xwayland >=21.1), without linking or bundling a server.
-The xwayland check requires system Xwayland and libX11 development files.
+The xwayland check requires Xwayland, xkbcomp, libX11 development files,
+Foot with a usable font and xeyes (Debian/Ubuntu package `x11-apps`).
 For an extracted runtime, set SSH_WAYREMOTE_X11_RUNTIME to its usr directory.
 It executes under a private PID namespace and private /tmp, including real
 X11 input, mixed focus, move/resize, popups, reconnect and clean shutdown.

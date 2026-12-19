@@ -203,13 +203,34 @@ they do not establish survival on a host that reaps user processes.
 
 X11 support is enabled by default. Install your distribution's Xwayland package
 (version 21.1 or later, including its xkbcomp/keymap runtime dependencies) on the
-remote host and ensure `Xwayland` is on the SSH login PATH. On minimal Ubuntu
+remote host before creating the desktop. On minimal Ubuntu
 24.04 hosts, include `libegl1` and `libegl-mesa0` so Xwayland can probe EGL
 even when the compositor uses software rendering. The static payload
 contains the X11 window manager, while the host supplies the server executable.
 Each desktop reserves its own display and starts Xwayland lazily on the first
 X11 connection. Apps receive that display alongside the private Wayland socket;
 inherited DISPLAY, XAUTHORITY and WAYLAND_SOCKET values are cleared.
+
+The host looks for `Xwayland` on the SSH login PATH first, then in
+`~/.local/bin` and common system directories. An explicit `WLR_XWAYLAND`
+overrides discovery. Neither a shell startup file nor SSH X11 forwarding
+is needed. Inside Foot, check the session with
+
+```sh
+printf 'Wayland=%s X11=%s\n' "$WAYLAND_DISPLAY" "$DISPLAY"
+grep '^XWAYLAND ' "$XDG_RUNTIME_DIR/owner.log" | tail -1
+xeyes
+```
+
+An empty `DISPLAY` means the shell has no X11 destination. Check the log for
+disabled support, a missing executable or a failed display reservation.
+If the log shows a display but the shell has a different or empty value,
+check shell startup scripts for overrides. Never hard-code `:0`, which may
+belong to another desktop. If the values match but the app cannot connect,
+check the same log for Xwayland startup and keyboard errors. After installing
+Xwayland or changing its settings, save your work, stop the old desktop
+with `ssh-wayremote stop user@host` and reconnect. Reattaching alone preserves
+the old environment.
 
 For example, `ssh-wayremote exec user@host -- xterm` opens an independent X11
 window beside native Wayland apps. Click to focus or use Alt+F1 to cycle managed

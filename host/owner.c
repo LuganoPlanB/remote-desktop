@@ -32,6 +32,7 @@ struct owner {
     struct wl_event_source *delay_timer;
     int delay_ms;
     bool ready, failed, offered;
+    char startup_status;
     char instance[33];
 };
 
@@ -204,11 +205,12 @@ static bool setup(struct desktop *desktop, struct wl_display *display, void *dat
 static int offer(void *data) {
     struct owner *owner = data;
     owner->offered = true;
-    if (send(owner->startup, "R", 1, MSG_NOSIGNAL) != 1) fail(owner);
+    if (send(owner->startup, &owner->startup_status, 1, MSG_NOSIGNAL) != 1) fail(owner);
     return 0;
 }
-static void ready(void *data) {
+static void ready(void *data, enum desktop_ready status) {
     struct owner *owner = data;
+    owner->startup_status = (char)status;
     if (!owner->delay_ms) { offer(owner); return; }
     owner->delay_timer = wl_event_loop_add_timer(wl_display_get_event_loop(owner->display), offer, owner);
     if (!owner->delay_timer || wl_event_source_timer_update(owner->delay_timer, owner->delay_ms)) fail(owner);
@@ -347,7 +349,8 @@ static int owner_command(int argc, char **argv, bool quiet) {
     if (child < 0) { close(channels[0]); return 1; }
     struct pollfd wait = {.fd = channels[0], .events = POLLIN};
     char response;
-    bool ok = poll(&wait, 1, START_MS + 1000) > 0 && recv(channels[0], &response, 1, 0) == 1 && response == 'R' &&
+    bool ok = poll(&wait, 1, START_MS + 1000) > 0 && recv(channels[0], &response, 1, 0) == 1 &&
+        (response == DESKTOP_READY || response == DESKTOP_NO_XWAYLAND || response == DESKTOP_NO_XDISPLAY) &&
         send(channels[0], "A", 1, MSG_NOSIGNAL) == 1;
     close(channels[0]);
     if (!ok) {
@@ -363,7 +366,13 @@ static int owner_command(int argc, char **argv, bool quiet) {
     deadline = milliseconds() + 1000;
     while (milliseconds() < deadline) {
         /* Discovery is authoritative, never a PID file. */
-        if (!discover(path, true, deadline, !quiet)) return 0;
+        if (!discover(path, true, deadline, !quiet)) {
+            if (response == DESKTOP_NO_XWAYLAND)
+                fprintf(stderr, "X11 unavailable (Xwayland executable not found). Install Xwayland on the remote host and start a new desktop.\n");
+            else if (response == DESKTOP_NO_XDISPLAY)
+                fprintf(stderr, "X11 unavailable (cannot reserve a display). Check %s/owner.log on the remote host.\n", path);
+            return 0;
+        }
         struct timespec delay = {.tv_nsec = 10000000}; nanosleep(&delay, NULL);
     }
     return 1;
