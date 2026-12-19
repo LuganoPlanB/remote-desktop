@@ -25,7 +25,7 @@ class Xwayland(windows.Windows):
                         str(Path(__file__).with_name('x11-client.c')), '-lX11', '-o', str(cls.fixture)], check=True)
 
     def host_command(self, *args, null=True):
-        return ['bwrap', '--unshare-user', '--unshare-ipc', '--unshare-net', '--unshare-uts',
+        return [shutil.which('bwrap'), '--unshare-user', '--unshare-ipc', '--unshare-net', '--unshare-uts',
                 '--die-with-parent', '--new-session', '--ro-bind', '/usr', '/usr',
                 '--ro-bind', '/etc', '/etc',
                 '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
@@ -52,6 +52,27 @@ class Xwayland(windows.Windows):
             files=sorted(self.snapshots.glob('*.ppm'))
             return bool(files) and files[-1].read_bytes()[len(windows.HEADER)+(y*1280+x)*3:len(windows.HEADER)+(y*1280+x)*3+3] == bytes.fromhex(color)
         self.wait_for(matches)
+
+    def test_xeyes_from_foot_with_restricted_ssh_path(self):
+        # A non-interactive SSH login can omit ~/.local/bin from PATH.
+        local = self.root / '.local/bin'
+        local.mkdir(parents=True)
+        server = local / 'Xwayland'
+        server.write_text('#!/bin/sh\nexec /xrt/bin/Xwayland "$@"\n')
+        server.chmod(0o700)
+        tools = self.root / 'bin'
+        tools.mkdir()
+        for name in ('xeyes', 'xkbcomp'):
+            (tools / name).symlink_to('/usr/bin/' + name)
+        self.env.update(PATH=str(tools), LC_ALL='C.UTF-8')
+        process = self.start('--', '/usr/bin/foot', '--config=/dev/null', '/bin/sh', '-i')
+        self.assertIn('XWAYLAND lazy display=:', self.read_log())
+        self.wait_for(lambda: 'MAP count=1' in self.read_log())
+        for key in (45, 18, 21, 18, 31, 28):  # xeyes, Enter
+            self.command('key', key, 1)
+            self.command('key', key, 0)
+        self.wait_for(lambda: 'FOCUS title=xeyes' in self.read_log() and 'MAP count=2' in self.read_log())
+        self.stop(process)
 
     def test_mixed_focus_input_move_resize_popup_and_cleanup(self):
         process=self.start()
