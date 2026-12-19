@@ -37,6 +37,7 @@ class X11:
         self.x=C.CDLL('libX11.so.6');self.xt=C.CDLL('libXtst.so.6')
         signatures={'XOpenDisplay':([C.c_char_p],C.c_void_p),'XCloseDisplay':([C.c_void_p],C.c_int),
                     'XDefaultRootWindow':([C.c_void_p],C.c_ulong),'XFlush':([C.c_void_p],C.c_int),
+                    'XGrabServer':([C.c_void_p],C.c_int),'XUngrabServer':([C.c_void_p],C.c_int),
                     'XQueryTree':([C.c_void_p,C.c_ulong,C.POINTER(C.c_ulong),C.POINTER(C.c_ulong),C.POINTER(C.POINTER(C.c_ulong)),C.POINTER(C.c_uint)],C.c_int),
                     'XFetchName':([C.c_void_p,C.c_ulong,C.POINTER(C.c_char_p)],C.c_int),'XFree':([C.c_void_p],C.c_int),
                     'XResizeWindow':([C.c_void_p,C.c_ulong,C.c_uint,C.c_uint],C.c_int),
@@ -78,10 +79,25 @@ class X11:
     def button(self,b,down):self.xt.XTestFakeButtonEvent(self.d,b,down,0);self.flush()
     def focus(self,window):self.x.XSetInputFocus(self.d,window,1,0);self.flush()
     def resize(self,w,h):self.x.XResizeWindow(self.d,self.window,w,h);self.flush()
-    def image(self,w,h,*,discovering=False):
+    def discover_image(self):
+        # SDL can unmap or replace its startup window between an attributes
+        # query and XGetImage. Hold the private Xvfb only for that snapshot.
+        self.x.XGrabServer(self.d)
+        try:
+            if not self.find():
+                return b''
+            w,h=self.size
+            image=self.x.XGetImage(self.d,self.window,0,0,w,h,~0,2)
+        finally:
+            self.x.XUngrabServer(self.d)
+            self.x.XFlush(self.d)
+        return self._pixels(image,w,h)
+
+    def image(self,w,h):
         image=self.x.XGetImage(self.d,self.window,0,0,w,h,~0,2)
-        if discovering and not image:
-            return b''  # SDL may replace the mapped window before capture.
+        return self._pixels(image,w,h)
+
+    def _pixels(self,image,w,h):
         assert image, f'cannot capture {w}x{h} from X11 window {self.window}'
         s=image.contents;assert s.bits_per_pixel==32 and s.byte_order==0
         stride=s.bytes_per_line

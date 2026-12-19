@@ -186,13 +186,9 @@ class Reconnect(unittest.TestCase):
         def rendered():
             if p.poll() is not None:
                 self.fail('viewer exited before first frame: '+repr(p.communicate(timeout=2)))
-            # XGetImage can lose a startup window after XGetWindowAttributes.
-            # Rediscover the mapped ID until we see actual desktop pixels.
-            if not self.x.find():
-                return False
             # Resizing during SDL renderer initialization can leave the
             # renderer drawing the original viewport into a smaller window.
-            if len(set(self.x.image(*self.x.size,discovering=True)))<=10:
+            if len(set(self.x.discover_image()))<=10:
                 return False
             if self.x.size!=(w,h):
                 self.x.x.XMoveWindow(self.x.d,self.x.window,0,0)
