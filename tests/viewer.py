@@ -2,6 +2,7 @@
 import ctypes as C
 import os
 from pathlib import Path
+import select
 import signal
 import struct
 import subprocess
@@ -18,6 +19,38 @@ SCENARIO=BIN.with_name('viewer-scenario')
 EVIDENCE=owner.BUILD/'viewer-evidence';EVIDENCE.mkdir(exist_ok=True)
 
 
+def read_display(fd):
+    # Xvfb writes the digits and newline separately. Closing after the first
+    # write can make the server abort with EPIPE during startup.
+    deadline = time.monotonic() + 5
+    digits = bytearray()
+    with os.fdopen(fd, 'rb', buffering=0) as pipe:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([pipe], [], [], remaining)[0]:
+                raise TimeoutError('Xvfb did not finish writing its display number')
+            byte = pipe.read(1)
+            if byte == b'\n' and digits:
+                return ':' + digits.decode('ascii')
+            if not byte.isdigit() or len(digits) >= 10:
+                raise ValueError('invalid or incomplete Xvfb display number')
+            digits.extend(byte)
+
+
+class DisplayNumber(unittest.TestCase):
+    def test_requires_complete_line(self):
+        for data in (b'42\n', b'42', b'', b'\n', b'x\n'):
+            with self.subTest(data=data):
+                reader, writer = os.pipe()
+                with os.fdopen(writer, 'wb') as pipe:
+                    pipe.write(data)
+                if data == b'42\n':
+                    self.assertEqual(read_display(reader), ':42')
+                else:
+                    with self.assertRaises(ValueError):
+                        read_display(reader)
+
+
 class Viewer(unittest.TestCase):
     wait=owner.Owner.wait
     children=owner.Owner.children
@@ -28,10 +61,7 @@ class Viewer(unittest.TestCase):
         self.xvfb=subprocess.Popen(['Xvfb','-displayfd',str(self.display_write),'-screen','0','3000x2000x24','-nolisten','tcp'],
                                    pass_fds=(self.display_write,),stdout=self.xlog,stderr=self.xlog)
         os.close(self.display_write)
-        import select
-        self.assertTrue(select.select([self.display_read],[],[],5)[0])
-        self.env.update(DISPLAY=':'+os.read(self.display_read,30).decode().strip(),SDL_VIDEODRIVER='x11')
-        os.close(self.display_read)
+        self.env.update(DISPLAY=read_display(self.display_read),SDL_VIDEODRIVER='x11')
         self.serial=0
 
     def tearDown(self):
