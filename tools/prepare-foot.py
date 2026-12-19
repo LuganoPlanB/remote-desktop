@@ -3,9 +3,8 @@
 import argparse
 import hashlib
 from pathlib import Path
-import shutil
+import runpy
 import subprocess
-import urllib.request
 
 ROOT=Path(__file__).resolve().parents[1]
 # Debian trixie Packages.xz authenticated by Debian archive InRelease, 2026-12-16.
@@ -20,13 +19,8 @@ def prepare(build=None,download=False,cache_only=False):
     for name,pool,digest in PACKAGES:
         archive=cache/name
         if not archive.exists() and download:
-            temporary=archive.with_suffix('.download')
-            try:
-                with urllib.request.urlopen('https://deb.debian.org/debian/'+pool+name,timeout=45) as src,temporary.open('wb') as out:
-                    shutil.copyfileobj(src,out)
-                if hashlib.sha256(temporary.read_bytes()).hexdigest()!=digest:raise ValueError('bad foot package digest: '+name)
-                temporary.replace(archive)
-            finally:temporary.unlink(missing_ok=True)
+            fetch_archive = runpy.run_path(str(ROOT / 'tools/download.py'))['fetch_archive']
+            fetch_archive(archive, 'https://deb.debian.org/debian/' + pool + name, digest)
         if not archive.exists():raise RuntimeError('missing real foot; install foot normally or run python3 tools/prepare-foot.py --download --cache-only')
         if hashlib.sha256(archive.read_bytes()).hexdigest()!=digest:raise ValueError('bad foot package digest: '+name)
         archives.append(archive)

@@ -1,5 +1,5 @@
 {
-  "url": "https://www.x.org/releases/individual/data/xkeyboard-config/xkeyboard-config-2.44.tar.xz",
+  "url": "https://src.fedoraproject.org/repo/pkgs/rpms/xkeyboard-config/xkeyboard-config-2.44.tar.xz/sha512/1bd6c594c132d262863e9911cfe4e70936c82a87c118b302d032cc900767653abd6db3ee5bc8220dafa8cf65aba15e3ceae9cbd88c318dd404d3c432c8ed9c00/xkeyboard-config-2.44.tar.xz",
   "archive_sha256": "54d2c33eeebb031d48fa590c543e54c9bcbd0f00386ebc6489b2f47a0da4342a",
   "configuration": "evdev+aliases(qwerty); types complete; compat complete; symbols pc+us+inet(evdev)",
   "generator": "tools/keymap.c linked statically against pinned libxkbcommon 1.8.1",

@@ -106,6 +106,7 @@ tools/build-foot.py
 tools/build-host
 tools/check
 tools/check.py
+tools/download.py
 tools/embed-host.py
 tools/embed-keymap.py
 tools/embed-script.py

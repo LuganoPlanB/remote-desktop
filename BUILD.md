@@ -32,7 +32,8 @@ tools/release-client windows arm64
 ```
 
 For [macOS](docs/macos.md), use a native Intel or Apple silicon Mac running
-macOS 15 or newer with Xcode command line tools, Python 3.13, Ninja and CMake.
+macOS 15 or newer with Xcode command line tools, Python 3.13, Ninja, CMake
+and aria2 for downloading SDL.
 Verify and extract the Linux x86-64 client tarball from the same commit and
 release. Use its matching corresponding source tree, including VERSION.
 The build checks the host against the Linux inventory before embedding it.
@@ -80,8 +81,9 @@ Meson >=1.3, Ninja, GNU Make, a native C compiler, pkg-config, m4 and native Exp
 development files. Tests additionally use nm, readelf and bubblewrap with working
 unprivileged Linux namespaces. Bash runs the two
 entry points. ShellCheck is useful for their syntax/lint gate. No command installs
-system packages or changes services. The build downloads sources only when
-explicitly run without `--offline`.
+system packages or changes services. Online builds require `aria2c` (package
+`aria2`). Downloads are staged privately and verified against the pinned
+SHA-256 before entering the cache. Offline builds do not need aria2.
 
 The release builds use [Dyne musl v4.0.0](https://github.com/dyne/musl/releases/tag/v4.0.0)
 with GCC 16.2.0. `tools/toolchain.json` pins the archive, compiler and extracted
@@ -90,7 +92,7 @@ tree for each target. Extract each toolchain in a separate directory. Set
 looks in `/opt/dyne/gcc-musl` and also accepts the previously pinned x86-64
 GCC 15.1.0 tree for local builds. Release staging requires the v4.0.0 pin.
 
-For example, from a clean checkout with curl, jq, xz and QEMU user-mode
+For example, from a clean checkout with aria2, jq, xz and QEMU user-mode
 emulators available, set `target` to one of `arm_64`, `arm_hf`, `riscv_64`
 or `x86_64`. Use a fresh build directory per target.
 
@@ -101,7 +103,7 @@ tool_dir="$PWD/build/toolchains/$target"
 mkdir -p "$tool_dir"
 archive="dyne-gcc-musl-$target.tar.xz"
 digest=$(jq -er --arg t "$target" '.targets[$t].archive_sha256' tools/toolchain.json)
-curl -fL "https://github.com/dyne/musl/releases/download/v4.0.0/$archive" -o "$tool_dir/$archive"
+python3 tools/download.py "https://github.com/dyne/musl/releases/download/v4.0.0/$archive" "$digest" "$tool_dir/$archive"
 echo "$digest  $tool_dir/$archive" | sha256sum -c -
 tar -xJf "$tool_dir/$archive" -C "$tool_dir"
 export DYNE_MUSL_ROOT="$tool_dir/dyne/gcc-musl"
@@ -147,8 +149,10 @@ session, color management, xcb-errors, libliftoff and examples. Headless,
 Pixman and SHM remain built in. Its Wayland backend is unconditional, so both
 Wayland server and client target archives are built even without a parent display.
 No libinput, GBM, Vulkan or GL libraries are needed. Xwayland support is enabled
-with pinned static Xau, XCB and xcb-util-wm archives; xorgproto and xcb-proto
-provide build definitions. The generated xwayland.pc describes the listenfd
+with pinned static Xau, XCB and xcb-util-wm archives. The build uses XLibre's
+mirrors of the X11 protocol headers (`xorgproto`) and libXau at pinned commits,
+built with Meson. XCB uses the release archives with generated configure scripts.
+The host runs no Xorg server. The generated xwayland.pc describes the listenfd
 runtime contract (Xwayland >=21.1), without linking or bundling a server.
 The xwayland check requires Xwayland, xkbcomp, libX11 development files,
 Foot with a usable font and xeyes (Debian/Ubuntu package `x11-apps`).

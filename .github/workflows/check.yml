@@ -80,14 +80,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential python3 meson ninja-build pkg-config ccache m4 libexpat1-dev qemu-user
+            aria2 build-essential python3 meson ninja-build pkg-config ccache m4 libexpat1-dev qemu-user
 
       - name: Install build and integration test dependencies
         if: matrix.target == 'x86_64'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential python3 meson ninja-build cmake pkg-config ccache m4 g++-mingw-w64-x86-64-posix \
+            aria2 build-essential python3 meson ninja-build cmake pkg-config ccache m4 g++-mingw-w64-x86-64-posix \
             libexpat1-dev zlib1g-dev libx11-dev libxext-dev libxrandr-dev \
             libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev \
             libxtst-dev xvfb xwayland x11-apps x11-xkb-utils xkb-data libegl1 libegl-mesa0 \
@@ -111,7 +111,7 @@ jobs:
           release=$(jq -er .release tools/toolchain.json)
           digest=$(jq -er --arg t "$TARGET" '.targets[$t].archive_sha256' tools/toolchain.json)
           archive="dyne-gcc-musl-$TARGET.tar.xz"
-          curl -fsSL --retry 3 "https://github.com/dyne/musl/releases/download/$release/$archive" -o "$RUNNER_TEMP/$archive"
+          python3 tools/download.py "https://github.com/dyne/musl/releases/download/$release/$archive" "$digest" "$RUNNER_TEMP/$archive"
           echo "$digest  $RUNNER_TEMP/$archive" | sha256sum -c -
           tar --no-same-owner -xJf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
           export DYNE_MUSL_ROOT="$RUNNER_TEMP/dyne/gcc-musl"
@@ -141,7 +141,7 @@ jobs:
         run: |
           url=https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz
           digest=7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
-          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/llvm.tar.xz"
+          python3 tools/download.py "$url" "$digest" "$RUNNER_TEMP/llvm.tar.xz"
           echo "$digest  $RUNNER_TEMP/llvm.tar.xz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/llvm"
           tar --no-same-owner -xJf "$RUNNER_TEMP/llvm.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/llvm"
@@ -252,6 +252,7 @@ jobs:
         shell: bash
         run: |
           test "$(uname -m)" = "$ARCH"
+          command -v aria2c >/dev/null || brew install aria2
           printf '%s\n' "$VERSION_NUMBER" > VERSION
           python -m pip install --disable-pip-version-check paramiko==4.0.0 ninja
           base="ssh-wayremote-v$VERSION_NUMBER"

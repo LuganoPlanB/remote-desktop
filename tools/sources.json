@@ -67,18 +67,16 @@
   {
     "name": "xorgproto",
     "version": "2024.1",
-    "url": "https://www.x.org/releases/individual/proto/xorgproto-2024.1.tar.xz",
-    "mirror": "https://sources.buildroot.net/xorgproto/xorgproto-2024.1.tar.xz",
-    "file": "xorgproto-2024.1.tar.xz",
-    "sha256": "372225fd40815b8423547f5d890c5debc72e88b91088fbfb13158c20495ccb59"
+    "url": "https://codeload.github.com/X11Libre/mirror.fdo.xorgproto/tar.gz/67469711055522b8adb2d795b01e7ba98cb8816c",
+    "file": "xlibre-xorgproto-2024.1.tar.gz",
+    "sha256": "dd6a2c24eb88762316db0451de1b71850990186d92554e0fa6d9a2d465b6b3d4"
   },
   {
     "name": "xau",
     "version": "1.0.12",
-    "url": "https://www.x.org/releases/individual/lib/libXau-1.0.12.tar.xz",
-    "mirror": "https://sources.buildroot.net/xlib_libXau/libXau-1.0.12.tar.xz",
-    "file": "libXau-1.0.12.tar.xz",
-    "sha256": "74d0e4dfa3d39ad8939e99bda37f5967aba528211076828464d2777d477fc0fb"
+    "url": "https://codeload.github.com/X11Libre/mirror.fdo.libXau/tar.gz/a9c65683e68b3a4349afee5d7673b393fb924d2e",
+    "file": "xlibre-libXau-1.0.12.tar.gz",
+    "sha256": "f3311ba8325de55ab16a594a55588f331897a0fa4e537f8f32a216366701ec8d"
   },
   {
     "name": "xcb-proto",

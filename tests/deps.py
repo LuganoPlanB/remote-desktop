@@ -12,7 +12,6 @@ import tarfile
 import tempfile
 import unittest
 from unittest import mock
-import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
@@ -22,6 +21,11 @@ spec.loader.exec_module(builder)
 check_spec = importlib.util.spec_from_file_location('checker', ROOT / 'tools/check.py')
 checker = importlib.util.module_from_spec(check_spec)
 check_spec.loader.exec_module(checker)
+
+
+def staged_file(command):
+    options = dict(arg.split('=', 1) for arg in command if arg.startswith('--') and '=' in arg)
+    return Path(options['--dir']) / options['--out']
 
 
 def isolated_env(prefix):
@@ -173,27 +177,39 @@ class Dependencies(unittest.TestCase):
             archive.addfile(tarfile.TarInfo('demo/file'))
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             root = self.download_fixture(directory, data.getvalue())
-            failures = [urllib.error.URLError(TimeoutError('timed out')), io.BytesIO(data.getvalue())]
+            def download(command, *, check, timeout):
+                self.assertEqual(command[0], 'aria2c')
+                self.assertTrue(check)
+                self.assertGreater(timeout, 0)
+                self.assertIn('--no-conf=true', command)
+                self.assertIn('--checksum=sha-256=' + hashlib.sha256(data.getvalue()).hexdigest(), command)
+                if command[-1].startswith('https://example.invalid/'):
+                    raise subprocess.CalledProcessError(2, command)
+                staged_file(command).write_bytes(data.getvalue())
+
             with mock.patch.object(builder, 'ROOT', root), mock.patch('time.sleep'), \
-                    mock.patch('urllib.request.urlopen', side_effect=failures) as fetch:
+                    mock.patch('subprocess.run', side_effect=download) as fetch:
                 paths = builder.sources(root / 'cache', root / 'src', False)
-                self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                self.assertEqual([call.args[0][-1] for call in fetch.call_args_list],
                                  ['https://example.invalid/demo.tar', 'https://mirror.invalid/demo.tar'])
                 self.assertTrue((paths['demo'] / 'file').is_file())
                 builder.sources(root / 'cache', root / 'src', True)
                 self.assertEqual(fetch.call_count, 2)
 
     def test_download_failures_do_not_poison_cache(self):
-        for failure, error, attempts in [
-                (urllib.error.URLError(TimeoutError()), urllib.error.URLError, 3),
-                (urllib.error.HTTPError('url', 503, 'unavailable', {}, None), urllib.error.HTTPError, 3),
-                (urllib.error.HTTPError('url', 404, 'missing', {}, None), urllib.error.HTTPError, 1),
-                (io.BytesIO(b'corrupt'), RuntimeError, 1)]:
-            with self.subTest(error=error), tempfile.TemporaryDirectory(dir=BUILD) as directory:
+        # aria2 can report a bad checksum as a generic (1) or specific (32)
+        # failure. Even a transfer reporting success must pass our own hash.
+        for code, attempts in [(2, 3), (29, 3), (3, 1), (1, 1), (32, 1), (0, 1)]:
+            with self.subTest(code=code), tempfile.TemporaryDirectory(dir=BUILD) as directory:
                 root = self.download_fixture(directory, b'expected')
+                def download(command, **kwargs):
+                    staged_file(command).write_bytes(b'corrupt')
+                    if code:
+                        raise subprocess.CalledProcessError(code, command)
+
                 with mock.patch.object(builder, 'ROOT', root), mock.patch('time.sleep'), \
-                        mock.patch('urllib.request.urlopen', side_effect=[failure] * 3) as fetch:
-                    with self.assertRaises(error):
+                        mock.patch('subprocess.run', side_effect=download) as fetch:
+                    with self.assertRaises(subprocess.CalledProcessError if code else RuntimeError):
                         builder.sources(root / 'cache', root / 'src', False)
                     self.assertEqual(fetch.call_count, attempts)
                     self.assertEqual(list((root / 'cache').iterdir()), [])

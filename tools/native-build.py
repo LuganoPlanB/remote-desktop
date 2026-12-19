@@ -5,15 +5,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
-import time
-import urllib.error
-import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLCHAIN = json.loads((ROOT / 'tools/toolchain.json').read_text())
@@ -63,27 +61,7 @@ def extract_source(archive, target, archive_digest):
         marker.write_text(json.dumps(identity) + '\n')
 
 
-def fetch_archive(archive, url, digest, mirror=None):
-    """Retry transient network failures, publishing only verified archives."""
-    archive.parent.mkdir(parents=True, exist_ok=True)
-    for attempt, endpoint in enumerate((url, mirror or url, url), start=1):
-        try:
-            with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
-                temporary = Path(directory) / archive.name
-                with urllib.request.urlopen(endpoint, timeout=60) as response, temporary.open('wb') as output:
-                    shutil.copyfileobj(response, output)
-                if hashlib.sha256(temporary.read_bytes()).hexdigest() != digest:
-                    raise RuntimeError(f'source digest mismatch: {archive}')
-                temporary.replace(archive)
-                return
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
-            cause = getattr(error, 'reason', error)
-            transient = (isinstance(cause, (TimeoutError, ConnectionError)) or
-                         getattr(error, 'code', None) in (408, 429, 500, 502, 503, 504))
-            print(f'{endpoint}: download attempt {attempt}/3 failed: {error}', file=sys.stderr)
-            if not transient or attempt == 3:
-                raise
-            time.sleep(2 ** (attempt - 1))
+fetch_archive = runpy.run_path(str(ROOT / 'tools/download.py'))['fetch_archive']
 
 
 def sources(cache, dest, offline):
@@ -165,7 +143,7 @@ def main():
     build = args.build_dir.resolve()
     build.mkdir(parents=True, exist_ok=True)
     inputs = {name: hashlib.sha256((ROOT / 'tools' / name).read_bytes()).hexdigest()
-              for name in ['native-build.py', 'sources.json', 'musl.ini.in', 'toolchain.json']}
+              for name in ['native-build.py', 'download.py', 'sources.json', 'musl.ini.in', 'toolchain.json']}
     for tool in ['cc', 'ccache', 'meson', 'ninja', 'pkg-config', 'make']:
         resolved = shutil.which(tool)
         inputs['tool:' + tool] = {'path': resolved, 'sha256':
@@ -291,8 +269,9 @@ def main():
             record_configuration(command, out, make_config)
         run(['make', '-j' + jobs], out, env)
         run(['make', 'install'], out, env)
-    autotools('xorgproto')
-    autotools('xau')
+    # XLibre's pinned snapshots ship Meson definitions, without generated configure scripts.
+    meson('xorgproto-target', src['xorgproto'])
+    meson('xau-target', src['xau'])
     autotools('xcb-proto')
     autotools('xcb', ['--disable-doxygen-doc', '--disable-devel-docs',
                      '--without-doxygen', '--disable-screensaver', '--disable-xinput',
