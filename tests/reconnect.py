@@ -83,9 +83,8 @@ class Reconnect(unittest.TestCase):
         ready,writer=os.pipe();self.xlog=(self.evidence/'xvfb.log').open('wb')
         self.xvfb=subprocess.Popen(['Xvfb','-displayfd',str(writer),'-screen','0','3000x2000x24','-nolisten','tcp','-noreset'],pass_fds=(writer,),stdout=self.xlog,stderr=self.xlog)
         self.children.append(self.xvfb);os.close(writer)
-        self.assertTrue(select.select([ready],[],[],5)[0])
-        self.env=dict(os.environ,DISPLAY=':'+os.read(ready,30).decode().strip(),SDL_VIDEODRIVER='x11',SDL_RENDER_DRIVER='software')
-        os.close(ready);self.x=X11(self.env['DISPLAY'])
+        self.env=dict(os.environ,DISPLAY=viewer.read_display(ready),SDL_VIDEODRIVER='x11',SDL_RENDER_DRIVER='software')
+        self.x=X11(self.env['DISPLAY'])
         # SDL briefly maps its startup window before replacing it. X errors from
         # a vanished candidate are recoverable discovery races, not fatal exits.
         self.xerrors=[]

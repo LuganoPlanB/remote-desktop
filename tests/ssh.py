@@ -202,15 +202,14 @@ SetEnv LANG=C.UTF-8
 
     def test_remote_viewer_detach_quit_signal_and_loss(self):
         from input import X11
-        from viewer import Viewer
+        from viewer import Viewer, read_display
         ready,writer=os.pipe();xlog=(self.root/'xvfb.log').open('wb')
         xvfb=subprocess.Popen(['Xvfb','-displayfd',str(writer),'-screen','0','1280x720x24','-nolisten','tcp'],pass_fds=(writer,),stdout=xlog,stderr=xlog)
         self.children.append(xvfb)
         os.close(writer)
         self.addCleanup(xlog.close)
         self.addCleanup(lambda: (xvfb.terminate(),xvfb.wait(timeout=5)) if xvfb.poll() is None else None)
-        self.assertTrue(select.select([ready],[],[],5)[0])
-        self.env=dict(os.environ,DISPLAY=':'+os.read(ready,30).decode().strip(),SDL_VIDEODRIVER='x11');os.close(ready)
+        self.env=dict(os.environ,DISPLAY=read_display(ready),SDL_VIDEODRIVER='x11')
         result=self.cli('start','fixture','--','/bin/sleep','600');self.assertEqual(result.returncode,0,result.stderr)
         identity=result.stdout.split(b'instance=')[1]
         def begin(default=False):
