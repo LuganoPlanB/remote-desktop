@@ -21,7 +21,7 @@ import windows
 BUILD=owner.BUILD
 ROOT=Path(__file__).resolve().parents[1]
 QUERY=b'\x1b[=1s\x1b[c'
-REPLIES=b'\x1b[=1;5;96s\x1b[?63;4c'
+REPLIES=b'\x1b[=1;15;96s\x1b[?63;4c'
 GOLDEN=b'\x1bP=1;0;0;3;4;44reJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVk1dQVFIGAB5+Anc\x1b\\'
 
 
@@ -63,6 +63,53 @@ class Codec(unittest.TestCase):
         for mode in ('guard','reference'):
             self.assertEqual(self.decode(stream,mode),(0,bytes(changed),REPLIES+b'\x1b[=1n\x1b[=2n'))
 
+    def test_lossless_scroll_and_exposed_bands(self):
+        import random
+        rng=random.Random(44)
+        w,h=320,192
+        geometry=(w,h,40,12)
+        old=rng.randbytes(w*h*3)
+        setup=prefix(*geometry).replace(b';5s',b';7s')+b'\x1b[=1w'
+        base=setup+self.encode(old,w,h,0,0,w,h,1)
+        def delta(new,scroll=True):
+            result=subprocess.run([BUILD/'host/wire-tool','delta',str(w),str(h),'2',str(int(scroll))],
+                                  input=old+new,capture_output=True,timeout=5)
+            self.assertEqual(result.returncode,0,result.stderr)
+            return result.stdout
+        self.assertEqual(delta(old),b'')
+        measurements=[]
+        for first,source,rows in ((0,16,176),(16,0,176),(8,24,160)):
+            new=bytearray(rng.randbytes(len(old)))
+            new[first*w*3:(first+rows)*w*3]=old[source*w*3:(source+rows)*w*3]
+            packet=delta(new)
+            normal=delta(new,False)
+            self.assertTrue(packet.startswith(f'\x1b[=1;1;0;0;{w};{h};{first};{rows};{source}v'.encode()))
+            self.assertLess(len(packet),len(normal)//4)
+            measurements.append(dict(rows=rows,copy=len(packet),rgb=len(normal)))
+            for mode in ('guard','reference'):
+                code,rgb,replies=self.decode(base+packet,mode,geometry)
+                self.assertEqual(code,0)
+                self.assertEqual(rgb,bytes(new))
+                self.assertEqual(replies,REPLIES+b'\x1b[=1n\x1b[=2n')
+            stale=packet.replace(b'=1;1;',b'=1;2;',1)
+            code,rgb,replies=self.decode(base+stale,'guard',geometry)
+            self.assertEqual((code,rgb,replies),(0,old,REPLIES+b'\x1b[=1n\x1b[=2x'))
+            code,rgb,replies=self.decode(base+stale+self.encode(new,w,h,0,0,w,h,3),'guard',geometry)
+            self.assertEqual((code,rgb,replies),(0,bytes(new),REPLIES+b'\x1b[=1n\x1b[=2x\x1b[=3n'))
+            for invalid in (packet.replace(b';320;',b';321;',1),
+                            packet.split(b'v',1)[0]+b'v\x1b[=2n',
+                            packet.replace(b'P=1;0;',b'P=1;1;',1)):
+                code,rgb,replies=self.decode(base+invalid,'guard',geometry)
+                self.assertEqual(code,2)
+                self.assertEqual(rgb,old)
+                self.assertEqual(replies,REPLIES+b'\x1b[=1n')
+        # Unrelated changes and sparse damage still use an ordinary RGB patch.
+        new=bytearray(old);new[0]^=1;new[-1]^=1
+        self.assertEqual(delta(new),delta(new,False))
+        new=rng.randbytes(len(old))
+        self.assertEqual(delta(new),delta(new,False))
+        (self.root/'scroll.json').write_text(json.dumps(measurements))
+
     def test_fragmented_st_and_cancel_never_ack_uncommitted_pixels(self):
         # The harness feeds one byte at a time, including the fragmented ST.
         for end in (GOLDEN[:-1],GOLDEN[:-2]+b'\x18\x1b[=1n',GOLDEN[:-2]+b'\x1a\x1b[=1n'):
@@ -84,7 +131,7 @@ class Codec(unittest.TestCase):
                 self.assertEqual(code,2);self.assertIsNone(rgb);self.assertEqual(replies,REPLIES)
 
     def test_profile_order_features_geometry_and_duplicate_frames(self):
-        variants=[b'\x1b[c'+prefix(),QUERY+b'\x1b[=1;13s',QUERY+b'\x1b[=1;0s',
+        variants=[b'\x1b[c'+prefix(),QUERY+b'\x1b[=1;29s',QUERY+b'\x1b[=1;0s',
             prefix().replace(b';3;4;3;4t',b';3;5;3;4t'),prefix()+b'\x1b[=1n',
             prefix()+GOLDEN+b'\x1b[=2n',GOLDEN+b'\x1b[=1n']
         for value in variants:
@@ -132,13 +179,13 @@ class Sender(unittest.TestCase):
     start=owner.Owner.start
     end=owner.Owner.end
 
-    def attach(self):
+    def attach(self,offer=REPLIES):
         process=subprocess.Popen([owner.BINARY,'attach'],env=self.env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         self.launchers.append(process);greeting=relay.line(process.stdout)
         generation=bytes.fromhex(re.search(rb'instance=([0-9a-f]{32})',greeting)[1].decode())
         lease=bytes.fromhex(re.search(rb'lease=([0-9a-f]{32})',greeting)[1].decode())
         self.assertEqual(relay.exact(process.stdout,len(QUERY)),QUERY)
-        process.stdin.write(relay.frame(9,generation,lease,REPLIES));process.stdin.flush()
+        process.stdin.write(relay.frame(9,generation,lease,offer));process.stdin.flush()
         return process,generation,lease
 
     def read_frame(self,process):
@@ -161,6 +208,20 @@ class Sender(unittest.TestCase):
             self.assertEqual(output.read_bytes(),expected)
             self.assertEqual(replies.read_bytes(),REPLIES+b'\x1b[=1n'+(b'\x1b[=2n' if b'\x1b[=2n' in stream else b''))
             (evidence/(name+'-'+mode+'-actual.ppm')).write_bytes(windows.HEADER+output.read_bytes())
+
+    def test_negative_scroll_feedback_forces_full_refresh(self):
+        pid,_=self.start(owner.CLIENT,str(self.root/'app.log'),'1','none')
+        self.wait(lambda:(self.root/'app.log').exists() and 'PAINT top' in (self.root/'app.log').read_text())
+        process,generation,lease=self.attach()
+        first=self.read_frame(process)
+        self.assertIn(b'\x1b[=1;15s',first)
+        process.stdin.write(relay.frame(9,generation,lease,b'\x1b[=1x'));process.stdin.flush()
+        refresh=self.read_frame(process)
+        self.assertTrue(refresh.startswith(b'\x1bP=1;0;0;1280;720;'))
+        self.assertTrue(refresh.endswith(b'\x1b[=2n'))
+        self.cross_decode(first+refresh,windows.oracle([(1,40,50,160,100,False)])[len(windows.HEADER):],'refresh')
+        process.stdin.close();self.assertEqual(process.wait(timeout=3),0)
+        self.end(pid)
 
     def test_real_sender_full_partial_and_idle_attach(self):
         pid,_=self.start(owner.CLIENT,str(self.root/'app.log'),'1','none')

@@ -203,7 +203,7 @@ int run_command(const char *relay, const char *config, const char *target,
         for (int j=0;j<argc;j++) args[i++]=argv[j];
         if (view) SetEnvironmentVariableW(L"SSH_WAYREMOTE_CONFIRM_EXIT",L"1");
     } else {
-        args[i++]="ssh.exe";args[i++]="-T";args[i++]="-oConnectTimeout=10";
+        args[i++]="ssh.exe";args[i++]="-T";args[i++]="-C";args[i++]="-oConnectTimeout=10";
         args[i++]="-oServerAliveInterval=5";args[i++]="-oServerAliveCountMax=2";
         if (*config) { args[i++]="-F";args[i++]=config; }
         args[i++]="--";args[i++]=target;args[i++]=ssh_command();

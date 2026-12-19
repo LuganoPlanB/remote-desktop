@@ -18,12 +18,17 @@ does not deliver graphics. Capability negotiation has one shared second:
    Offer must include bits 1 and 4; unknown offered bits are ignored. Mask and
    DPI each have one to five decimal digits, DPI 48–768. A VT100 `?1;4c`
    bitmask is not a SIXEL option list. Duplicate or reordered offers fail.
-3. Server selects exactly `ESC [ = 1 ; 5 s`, then announces fixed geometry
-   `ESC [ = 1 ; 1280 ; 720 ; 160 ; 45 t`. There is no resize, scroll, cursor
-   channel or ordinary SIXEL fallback in this profile.
+3. The server selects `ESC [ = 1 ; mask s` and announces fixed geometry
+   `ESC [ = 1 ; 1280 ; 720 ; 160 ; 45 t`. The mask contains RGB and frame
+   acknowledgments (5), plus the offered scroll (2) and local cursor (8) bits.
+   Current peers select 15. A peer selecting 5 retains the original stream.
+4. With scroll selected, the server enables it with `ESC [ = 1 w`. With local
+   cursor selected it sends `ESC P = 1 ; 0 ; 0 ; 1 ; 0 p ESC \` once to select
+   the native default pointer. No position echoes are sent. There is no live
+   output resize or ordinary SIXEL fallback.
 
-The first rectangle is the complete canvas at the origin. Later frames contain
-one enclosing rectangle of changed pixels. Each uses:
+The first rectangle is the complete canvas at the origin. A normal update contains
+one enclosing rectangle of changed pixels and a frame marker.
 
 ```
 ESC P = 1 ; x ; y ; width ; height ; compressedBytes r BASE64 ESC \
@@ -42,12 +47,33 @@ The receiver buffers a bounded packet through ST before allowing the VT to
 consume it. CAN and SUB discard that packet. The profile guard requires the
 exact negotiated geometry, a first full frame, and sequential IDs 1–999999 with
 wrap to 1. It rejects duplicate IDs and invalid packets without ACK. Valid frames
-are acknowledged only after decoding with `ESC [ = frameId n`; this profile
-never sends scroll rejection `x` replies. Fragmentation may occur at any byte.
+are acknowledged only after decoding with `ESC [ = frameId n`. Fragmentation
+may occur at any byte.
+
+## Lossless vertical scrolling
+
+A scroll frame begins with the following copy instruction.
+
+```
+ESC [ = 1 ; referenceId ; x ; y ; width ; height ; first ; rows ; source v
+```
+
+Within the indicated rectangle, copy `rows` rows from `source` to `first`
+using the last acknowledged canvas. Row offsets are relative to the rectangle.
+One or two RGB rectangles supply all remaining rows, top band first. A single
+frame marker commits the copy and both bands together. The receiver checks the
+bounds, reference, exact band geometry and frame sequence. If its reference
+is missing, it keeps the last displayed image and replies `ESC [ = frameId x`.
+The sender discards that baseline and sends a full image under the next ID.
+
+The encoder skips identical scanlines. For substantial changes it uses row
+checksums to find a contiguous vertical shift spanning at least half the
+changed height, then compares every candidate byte before emitting a copy.
+Small patches, unrelated updates and unmatched rows use ordinary RGB.
 
 The owner copies current RGB into an immutable encoding job. A worker thread
-compares it with the previous sent content and compresses the enclosing region;
-an eventfd brings its result back to dispatch. The job carries a lease token,
+compares it with the acknowledged baseline and compresses the needed rows.
+An eventfd brings its result back to dispatch. The job carries a lease token,
 and completion checks the current viewer before publishing bytes. Detached
 desktops never start jobs. Application environment and PATH candidates are
 prepared before fork; child setup uses async-safe operations and `execve`, so
@@ -57,11 +83,11 @@ concurrent encoding cannot leave a child in an inherited allocator lock.
 
 Exactly one numbered frame may await acknowledgment. A frame's immutable packet
 is retained across partial writes; it is never replaced with newer pixels.
-Only an ACK for the outstanding ID received after its final byte was written can
-release the slot. Foreign IDs and premature ACKs have no effect. New snapshots
-remain available while the slot is held; the next job compares the newest full
-snapshot against the last sent content, accumulating all surviving changes into
-one enclosing rectangle.
+An ACK or a negotiated scroll rejection can release the slot only after the
+last byte was written and only for the outstanding ID. Foreign IDs and
+premature ACKs have no effect. New snapshots remain available while the
+slot is held. The next job compares the newest full
+snapshot against the last acknowledged image to include all surviving changes.
 
 The frame has a three-second deadline from encoding completion, covering both
 transmission and decoding. PING and input do not extend it. Expiry ends that
@@ -74,7 +100,7 @@ and ID state, beginning with a full origin frame numbered 1. IDs wrap after
 | Storage | Bound |
 | --- | ---: |
 | Current snapshot | 2,764,800 bytes |
-| Viewer comparison baseline | 2,764,800 bytes |
+| Viewer comparison baseline, transferred to the active job | 2,764,800 bytes |
 | One job's current and previous RGB | 5,529,600 bytes |
 | One serialized packet | 4,608,330 bytes |
 | Owner record output per peer | 4,096 bytes |
@@ -128,4 +154,7 @@ The lease and generation in the envelope authorize input. Duplicate edges do
 not produce repeated application events. At most 32 distinct keys may be held;
 overflow and malformed fields reject the lease. Reset releases held state and
 cancels drags; lease loss performs the same cleanup. Wheel delivery includes
-Wayland axis-source/frame events and the software cursor is composed into RGB.
+Wayland axis-source/frame events. The viewer replaces only consecutive complete,
+unsent pointer motions. Older viewers without the cursor bit receive the
+software cursor in RGB. On a switch to local mode, any remaining cursor image
+is removed before the first full snapshot.

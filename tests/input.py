@@ -131,7 +131,7 @@ class Input(unittest.TestCase):
         self.x.motion((w-vw)//2+int((x+.5)*vw/1280),(h-vh)//2+int((y+.5)*vh/720))
 
     def screenshot(self,name,objects,pointer,w=1280,h=720,font=1):
-        source=windows.oracle(objects,pointer,font)[len(windows.HEADER):]
+        source=windows.oracle(objects,None,font)[len(windows.HEADER):]
         vw=w;vh=w*720//1280
         if vh>h:vh=h;vw=h*1280//720
         left=(w-vw)//2;top=(h-vh)//2
@@ -214,6 +214,29 @@ class Input(unittest.TestCase):
         self.wait(lambda:self.log().count('TEXT 61')>=2)
         self.point(500,500)
         self.screenshot('reattached-drag-cancelled',[(2,40,50,160,100,False),(1,180,170,200,130,False)],(500,500))
+        self.shortcut('q');code,err=self.finish(p);self.assertEqual(code,0,err)
+
+    def test_motion_bursts_keep_button_positions(self):
+        self.app(start=True);p=self.attach()
+        self.point(60,70)
+        self.wait(lambda:'POINTER enter' in self.log())
+        offset=len(self.log())
+        # Queue two bursts before one SDL poll. The press and release must
+        # each retain their own last coordinate, even under backpressure.
+        os.kill(p.pid,signal.SIGSTOP)
+        try:
+            self.wait(lambda:Path(f'/proc/{p.pid}/status').read_text().split('State:\t')[1][0]=='T')
+            for start,pressed in ((61,1),(101,0)):
+                for x in range(start,start+40):
+                    self.x.xt.XTestFakeMotionEvent(self.x.d,0,x,90,0)
+                self.x.xt.XTestFakeButtonEvent(self.x.d,1,pressed,0)
+            self.x.flush()
+        finally:os.kill(p.pid,signal.SIGCONT)
+        self.wait(lambda:'BUTTON 272 0' in self.log()[offset:])
+        events=self.log()[offset:]
+        self.assertRegex(events,r'MOTION 60\.00 40\.00\nBUTTON 272 1')
+        self.assertRegex(events,r'MOTION 100\.00 40\.00\nBUTTON 272 0')
+        self.assertLess(events.count('MOTION '),10)
         self.shortcut('q');code,err=self.finish(p);self.assertEqual(code,0,err)
 
     def test_undecorated_window_shortcuts_and_menu(self):

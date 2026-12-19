@@ -11,11 +11,22 @@ struct decoder {
     st_vt *vt; decoder_reply reply; void *user; uint8_t *committed;
     unsigned char *packet; size_t used,capacity,limit;
     int width,height,columns,rows;
-    unsigned stage,frame;
-    bool dcs,escaped,decoded,failed;
+    unsigned stage,frame,last_id,features,patches,band_count;
+    struct wire_rect bands[2];
+    bool local_cursor,scroll,refresh;
+    bool dcs,escaped,failed;
 };
+static void pointer(void *data,int w,int h,int x,int y,const uint32_t *pixels) {
+    (void)pixels;
+    struct decoder *d=data;
+    d->local_cursor=!w && !h && x==1 && !y;
+}
+bool decoder_local_cursor(const struct decoder *d) { return d && d->local_cursor; }
 static void output(void *data,const void *bytes,size_t size) {
     struct decoder *d=data;
+    /* The pinned VT rejects a lost scroll reference atomically. Keep the
+     * last displayed canvas until the host sends a full replacement. */
+    if (size && ((const char *)bytes)[size-1]=='x') d->refresh=true;
     if (d->reply) d->reply(d->user,bytes,size);
 }
 struct decoder *decoder_create(int width,int height,int columns,int rows,decoder_reply reply,void *user) {
@@ -29,34 +40,60 @@ struct decoder *decoder_create(int width,int height,int columns,int rows,decoder
         .registers=256,.max_width=width,.max_height=height};
     d->vt=st_vt_create(&config,output,d);d->committed=calloc(raw,1);
     if (!d->vt || !d->committed) { decoder_destroy(d); return NULL; }
+    if (st_vt_set_pointer_handler(d->vt,pointer,d)<0) { decoder_destroy(d);return NULL; }
+    st_vt_enable_xsixel_scroll(d->vt);
     st_vt_enable_rgb24(d->vt,96); st_vt_enable_xsixel_frame_acks(d->vt); st_vt_enable_sixel_plus(d->vt);
     return d;
 }
 static bool packet(struct decoder *d) {
     const unsigned char *p=d->packet; size_t n=d->used;
-    if (d->dcs) {
-        if (d->stage!=4 || d->decoded || !wire_validate_rgb(p,n,d->width,d->height,!d->frame)) return false;
-        d->decoded=true;
-    } else if (d->stage<4) {
+    if (d->stage<4) {
         char expected[96];
+        if (d->dcs) return false;
         if (d->stage==0) strcpy(expected,"\033[=1s");
         else if (d->stage==1) strcpy(expected,"\033[c");
-        else if (d->stage==2) strcpy(expected,"\033[=1;5s");
-        else snprintf(expected,sizeof(expected),"\033[=1;%d;%d;%d;%dt",d->width,d->height,d->columns,d->rows);
+        else if (d->stage==2) {
+            unsigned mask;
+            for (mask=0;mask<=WIRE_FEATURES;mask++) {
+                if ((mask&WIRE_PROFILE)!=WIRE_PROFILE) continue;
+                snprintf(expected,sizeof(expected),"\033[=1;%us",mask);
+                if (strlen(expected)==n && !memcmp(expected,p,n)) break;
+            }
+            if (mask>WIRE_FEATURES) return false;
+            d->features=mask;
+        } else snprintf(expected,sizeof(expected),"\033[=1;%d;%d;%d;%dt",d->width,d->height,d->columns,d->rows);
         if (strlen(expected)!=n || memcmp(expected,p,n)) return false;
         d->stage++;
+    } else if ((d->features&WIRE_SCROLL) && !d->scroll) {
+        if (n!=5 || memcmp(p,"\033[=1w",5)) return false;
+        d->scroll=true;
+    } else if ((d->features&WIRE_CURSOR) && !d->local_cursor) {
+        static const char native[]="\033P=1;0;0;1;0p\033\\";
+        if (n!=sizeof(native)-1 || memcmp(p,native,n)) return false;
+    } else if (d->dcs) {
+        struct wire_rect full={0,0,d->width,d->height};
+        if (d->patches >= (d->band_count ? d->band_count : 1)) return false;
+        const struct wire_rect *required=d->band_count ? &d->bands[d->patches] : (!d->frame || d->refresh) ? &full : NULL;
+        if (!wire_validate_rgb(p,n,d->width,d->height,required)) return false;
+        d->patches++;
+    } else if (d->scroll && p[n-1]=='v') {
+        if (!d->frame || d->refresh || d->patches || d->band_count) return false;
+        d->band_count=wire_copy_bands(p,n,d->width,d->height,d->bands);
+        if (!d->band_count) return false;
     } else {
-        if (!d->decoded || n<5 || n>10 || memcmp(p,"\033[=",3) || p[n-1]!='n') return false;
+        if (!d->patches || (d->band_count && d->patches!=d->band_count) ||
+                n<5 || n>10 || memcmp(p,"\033[=",3) || p[n-1]!='n') return false;
         unsigned id=0;
         for (size_t i=3;i<n-1;i++) {
             if (p[i]<'0' || p[i]>'9') return false;
             id=id*10+p[i]-'0';
         }
-        if (!id || id>WIRE_FRAME_MAX || id!=(d->frame==WIRE_FRAME_MAX?1:d->frame+1)) return false;
-        d->frame=id; d->decoded=false;
+        if (!id || id>WIRE_FRAME_MAX || id!=(d->last_id==WIRE_FRAME_MAX?1:d->last_id+1)) return false;
+        d->last_id=id;d->refresh=false;d->patches=d->band_count=0;
     }
     if (st_vt_feed(d->vt,p,n)<0) return false;
-    if (!d->dcs && d->stage==4 && n>=5 && p[n-1]=='n') {
+    if (!d->refresh && !d->dcs && d->stage==4 && n>=5 && p[n-1]=='n') {
+        d->frame=d->last_id;
         const uint8_t *pixels=st_vt_rgb24_pixels(d->vt);
         if (!pixels) return false;
         memcpy(d->committed,pixels,(size_t)d->width*d->height*3);
@@ -69,7 +106,8 @@ bool decoder_feed(struct decoder *d,const void *bytes,size_t size) {
     for (size_t i=0;i<size;i++) {
         unsigned char ch=p[i];
         if (ch==0x18 || ch==0x1a) {
-            d->used=0;d->dcs=false;d->escaped=false;d->decoded=false;
+            if (d->scroll && (d->patches || d->band_count)) goto fail;
+            d->used=0;d->dcs=false;d->escaped=false;d->patches=0;
             continue;
         }
         if (!d->used && ch!=27) goto fail;

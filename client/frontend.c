@@ -33,6 +33,16 @@ bool frontend_point(struct frontend *f,float x,float y,unsigned *rx,unsigned *ry
     *ry=(unsigned)(((int)y+0.5-f->viewport.y)*720/f->viewport.h);
     return *rx<1280 && *ry<720;
 }
+static void update_cursor(struct frontend *f) {
+    unsigned rx,ry;
+    float x,y;
+    SDL_GetMouseState(&x,&y);
+    bool visible=f->local_cursor || SDL_GetMouseFocus()!=f->window || !frontend_point(f,x,y,&rx,&ry);
+    if (visible!=SDL_CursorVisible()) {
+        if (visible) SDL_ShowCursor();
+        else SDL_HideCursor();
+    }
+}
 bool frontend_draw(struct frontend *f, const unsigned char *rgb) {
     if (f->suspended) return true;
     int w,h;
@@ -40,14 +50,12 @@ bool frontend_draw(struct frontend *f, const unsigned char *rgb) {
     if (!SDL_SetRenderDrawColor(f->renderer,0,0,0,255) || !SDL_RenderClear(f->renderer)) return false;
     if (rgb && (!SDL_UpdateTexture(f->texture,NULL,rgb,1280*3) ||
         !SDL_RenderTexture(f->renderer,f->texture,NULL,&f->viewport))) return false;
-    float x,y; SDL_GetMouseState(&x,&y);
-    int lw,lh; SDL_GetWindowSize(f->window,&lw,&lh);
-    x*=lw?(float)w/lw:1; y*=lh?(float)h/lh:1;
-    if (SDL_GetMouseFocus()==f->window && SDL_PointInRectFloat(&(SDL_FPoint){x,y},&f->viewport)) SDL_HideCursor();
-    else SDL_ShowCursor();
+    update_cursor(f);
     return SDL_RenderPresent(f->renderer);
 }
 int frontend_event(struct frontend *f,const SDL_Event *e) {
+    if (f->window && !f->local_cursor && (e->type==SDL_EVENT_MOUSE_MOTION ||
+        e->type==SDL_EVENT_WINDOW_MOUSE_ENTER || e->type==SDL_EVENT_WINDOW_MOUSE_LEAVE)) update_cursor(f);
     if (e->type==SDL_EVENT_QUIT || e->type==SDL_EVENT_WINDOW_CLOSE_REQUESTED) return 1;
     if (e->type==SDL_EVENT_WINDOW_MINIMIZED) f->suspended=true;
     if (e->type==SDL_EVENT_WINDOW_RESTORED || e->type==SDL_EVENT_WINDOW_SHOWN) f->suspended=false;

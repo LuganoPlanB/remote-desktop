@@ -28,6 +28,7 @@ static bool server_reply(struct wire_server *s) {
         if (!number(&p,end,&dpi) || p-dpi_start>5 ||
             p+1!=end || *p!='s' || version!=1 || offer>99999 || dpi<48 || dpi>768 ||
             (offer&WIRE_PROFILE)!=WIRE_PROFILE) return false;
+        s->features=offer & WIRE_FEATURES;
         s->stage=1; return true;
     }
     if (s->stage==1) {
@@ -43,9 +44,12 @@ static bool server_reply(struct wire_server *s) {
     unsigned id;
     if (*p++!='=') return false;
     const unsigned char *id_start=p;
-    if (!number(&p,end,&id) || p-id_start>6 || p+1!=end || *p!='n' || !id || id>WIRE_FRAME_MAX) return false;
-    /* A foreign/stale ACK has no effect; the next child adds stall accounting. */
-    if (id==s->frame) s->ack=id;
+    if (!number(&p,end,&id) || p-id_start>6 || p+1!=end ||
+        (*p!='n' && (*p!='x' || !(s->features&WIRE_SCROLL))) || !id || id>WIRE_FRAME_MAX) return false;
+    if (id==s->frame && s->ack!=id) {
+        s->ack=id;
+        s->refresh=*p=='x';
+    }
     return true;
 }
 bool wire_server_feed(struct wire_server *s, const void *bytes, size_t size) {
@@ -61,12 +65,12 @@ bool wire_server_feed(struct wire_server *s, const void *bytes, size_t size) {
     }
     return true;
 }
-bool wire_encode(struct wire_bytes *out, const uint8_t *rgb, int width, int height,
+static bool rectangle(struct wire_bytes *out, const uint8_t *rgb, int width, int height,
         int x, int y, int w, int h, unsigned id) {
     *out=(struct wire_bytes){0};
     if (!rgb || width<1 || height<1 || width>WIRE_AXIS || height>WIRE_AXIS ||
         x<0 || y<0 || w<1 || h<1 || w>width || h>height || x>width-w || y>height-h ||
-        !id || id>WIRE_FRAME_MAX) return false;
+        id>WIRE_FRAME_MAX) return false;
     size_t raw=(size_t)w*h*3;
     unsigned char *packed=malloc(raw);
     uLongf compressed=compressBound(raw);
@@ -88,10 +92,118 @@ bool wire_encode(struct wire_bytes *out, const uint8_t *rgb, int width, int heig
     }
     if (count) data[used++]=alphabet[(bits<<(6-count))&63];
     free(z);
-    int tail=snprintf((char *)data+used,capacity-used,"\033\\\033[=%un",id);
+    data[used++]=27; data[used++]='\\';
+    int tail=id ? snprintf((char *)data+used,capacity-used,"\033[=%un",id) : 0;
     out->data=data; out->size=used+(size_t)tail; return true;
 }
-bool wire_validate_rgb(const unsigned char *data, size_t size, int width, int height, bool full) {
+bool wire_encode(struct wire_bytes *out, const uint8_t *rgb, int width, int height,
+        int x, int y, int w, int h, unsigned id) {
+    if (!id) { *out=(struct wire_bytes){0}; return false; }
+    return rectangle(out,rgb,width,height,x,y,w,h,id);
+}
+
+/* Find one contiguous vertical translation inside the damaged bounds. Hashes
+ * only select a candidate. Every copied byte must match the acknowledged RGB.
+ * Limit the search to the desktop height and require at least half the rows. */
+static bool scroll_packet(struct wire_bytes *out,const uint8_t *rgb,const uint8_t *old,
+        int width,int height,int x,int y,int w,int h,unsigned id) {
+    enum { ROWS=720 };
+    if (h>ROWS || h<16 || w*h<4096) return false;
+    uint32_t before[ROWS],after[ROWS];
+    size_t stride=(size_t)width*3,bytes=(size_t)w*3,start=y*stride+x*3;
+    unsigned changed=0;
+    for (int i=0;i<h;i++) {
+        before[i]=crc32(0,old+start+i*stride,bytes);
+        after[i]=crc32(0,rgb+start+i*stride,bytes);
+        changed+=before[i]!=after[i];
+    }
+    if (changed<(unsigned)h/4) return false;
+    int rows=0,first=0,source=0;
+    for (int shift=-h/2;shift<=h/2;shift++) {
+        if (!shift) continue;
+        int run=0,end=shift>0 ? h-shift : h;
+        for (int i=shift<0 ? -shift : 0;i<end;i++) {
+            run=after[i]==before[i+shift] ? run+1 : 0;
+            if (run>rows) {
+                rows=run;
+                first=i+1-run;
+                source=first+shift;
+            }
+        }
+    }
+    if (rows*2<h) return false;
+    for (int i=0;i<rows;i++)
+        if (memcmp(rgb+start+(first+i)*stride,old+start+(source+i)*stride,bytes)) return false;
+
+    unsigned reference=id==1 ? WIRE_FRAME_MAX : id-1;
+    char header[96];
+    int n=snprintf(header,sizeof(header),"\033[=1;%u;%d;%d;%d;%d;%d;%d;%dv",
+        reference,x,y,w,h,first,rows,source);
+    if (n<0 || (size_t)n>=sizeof(header)) return false;
+    struct wire_bytes top={0},bottom={0};
+    int end=first+rows;
+    if (first && !rectangle(&top,rgb,width,height,x,y,w,first,end==h ? id : 0)) return false;
+    if (end<h && !rectangle(&bottom,rgb,width,height,x,y+end,w,h-end,id)) {
+        free(top.data); return false;
+    }
+    size_t size=(size_t)n+top.size+bottom.size;
+    unsigned char *data=malloc(size);
+    if (data) {
+        memcpy(data,header,n);
+        if (top.size) memcpy(data+n,top.data,top.size);
+        if (bottom.size) memcpy(data+n+top.size,bottom.data,bottom.size);
+        *out=(struct wire_bytes){data,size};
+    }
+    free(top.data); free(bottom.data);
+    return data!=NULL;
+}
+
+bool wire_encode_delta(struct wire_bytes *out,const uint8_t *rgb,const uint8_t *previous,
+        int width,int height,unsigned id,bool scroll) {
+    *out=(struct wire_bytes){0};
+    if (!previous) return wire_encode(out,rgb,width,height,0,0,width,height,id);
+    if (!rgb || width<1 || height<1 || width>WIRE_AXIS || height>WIRE_AXIS ||
+        !id || id>WIRE_FRAME_MAX) return false;
+    int left=width,top=height,right=0,bottom=0;
+    for (int y=0;y<height;y++) {
+        const uint8_t *a=rgb+(size_t)y*width*3,*b=previous+(size_t)y*width*3;
+        if (!memcmp(a,b,(size_t)width*3)) continue;
+        if (y<top) top=y;
+        bottom=y+1;
+        int i=0;
+        while (i<left && !memcmp(a+i*3,b+i*3,3)) i++;
+        left=i;
+        i=width;
+        while (i>right && !memcmp(a+(i-1)*3,b+(i-1)*3,3)) i--;
+        right=i;
+    }
+    if (!bottom) return true;
+    int w=right-left,h=bottom-top;
+    if (scroll && scroll_packet(out,rgb,previous,width,height,left,top,w,h,id)) return true;
+    return wire_encode(out,rgb,width,height,left,top,w,h,id);
+}
+
+unsigned wire_copy_bands(const unsigned char *data, size_t size, unsigned width, unsigned height,
+        struct wire_rect bands[2]) {
+    const unsigned char *p=data,*end=data+size;
+    unsigned v[9];
+    if (size<4 || memcmp(p,"\033[=",3)) return 0;
+    p+=3;
+    for (unsigned i=0;i<9;i++) {
+        const unsigned char *start=p;
+        if (!number(&p,end,&v[i]) || p-start>6 || p==end || *p++!=(i==8?'v':';')) return 0;
+    }
+    unsigned x=v[2],y=v[3],w=v[4],h=v[5],first=v[6],rows=v[7],source=v[8];
+    if (p!=end || v[0]!=1 || !v[1] || v[1]>WIRE_FRAME_MAX || !w || !h || w>width || h>height ||
+        x>width-w || y>height-h || !rows || rows>h || first>h-rows || source>h-rows ||
+        first==source) return 0;
+    unsigned count=0;
+    if (first) bands[count++]=(struct wire_rect){x,y,w,first};
+    if (first+rows<h) bands[count++]=(struct wire_rect){x,y+first+rows,w,h-first-rows};
+    return count;
+}
+bool wire_validate_rgb(const unsigned char *data, size_t size, int width, int height,
+        const struct wire_rect *required) {
     const unsigned char *p=data,*end=data+size;
     unsigned values[6];
     if (width<1 || height<1 || width>WIRE_AXIS || height>WIRE_AXIS || size<8 ||
@@ -102,7 +214,7 @@ bool wire_validate_rgb(const unsigned char *data, size_t size, int width, int he
     unsigned x=values[1],y=values[2],w=values[3],h=values[4],compressed=values[5];
     if (values[0]!=1 || !w || !h || w>(unsigned)width || h>(unsigned)height ||
         x>(unsigned)width-w || y>(unsigned)height-h || !compressed ||
-        (full && (x || y || w!=(unsigned)width || h!=(unsigned)height))) return false;
+        (required && (x!=required->x || y!=required->y || w!=required->w || h!=required->h))) return false;
     size_t raw=(size_t)w*h*3, encoded=((size_t)compressed*4+2)/3;
     if (compressed>raw+raw/4+128 || (size_t)(end-p)!=encoded+2 || end[-2]!=27 || end[-1]!='\\') return false;
     unsigned char *z=malloc(compressed),*pixels=malloc(raw);

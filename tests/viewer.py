@@ -185,7 +185,7 @@ while True:
                                     color=((x//64%2)*255,(y//64%2)*255,((x+y)//64%2)*255)
                                 gx=(x-80)//font;gy=(y-100)//font
                                 if 0<=gx<120 and 0<=gy<24 and ((gx//6+gy//8)%2==0) and gx%6 in (0,4):color=(255,255,255)
-                                if 20<=x<32 and 20<=y<36 and x-20<=(y-20)//2:color=(255,255,255) if x==20 or x-20==(y-20)//2 else (0,0,0)
+                                if display==1 and 20<=x<32 and 20<=y<36 and x-20<=(y-20)//2:color=(255,255,255) if x==20 or x-20==(y-20)//2 else (0,0,0)
                                 if color:raw[(y*1280+x)*3:(y*1280+x)*3+3]=bytes(color)
                         source=EVIDENCE/(name+'.rgb');source.write_bytes(raw)
                         def rectangle(pixels,w,h):
@@ -194,7 +194,9 @@ while True:
                         stream=EVIDENCE/(name+'.stream')
                         # The second rectangle is decoded but has no frame marker.
                         # Restoring and drawing must still show the first committed canvas.
-                        stream.write_bytes(b'\x1b[=1s\x1b[c\x1b[=1;5s\x1b[=1;1280;720;160;45t'+
+                        selection=b'\x1b[=1;13s' if display==2 else b'\x1b[=1;5s'
+                        pointer=b'\x1bP=1;0;0;1;0p\x1b\\' if display==2 else b''
+                        stream.write_bytes(b'\x1b[=1s\x1b[c'+selection+b'\x1b[=1;1280;720;160;45t'+pointer+
                                            rectangle(raw,1280,720)+b'\x1b[=1n'+rectangle(bytes(16*16*3),16,16))
                         image=EVIDENCE/(name+'.bmp')
                         env=dict(self.env,SDL_VIDEO_X11_SCALING_FACTOR=str(display))
@@ -202,6 +204,7 @@ while True:
                         self.assertEqual(r.returncode,0,r.stderr)
                         (EVIDENCE/(name+'.log')).write_bytes(r.stdout+r.stderr)
                         self.assertIn(f'display_scale={display}.0'.encode(),r.stdout)
+                        self.assertIn(b'cursor_image=local' if display==2 else b'cursor_image=hidden',r.stdout)
                         data=image.read_bytes();offset=struct.unpack_from('<I',data,10)[0]
                         w,h=struct.unpack_from('<ii',data,18);bits=struct.unpack_from('<H',data,28)[0]
                         self.assertEqual((w,abs(h)),(width,height));self.assertIn(bits,(24,32))

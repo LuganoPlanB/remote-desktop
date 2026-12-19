@@ -4,13 +4,15 @@
 #include "input.h"
 #include "payload.h"
 #include "../common/protocol.h"
+#include "../common/input.h"
 #include "transport.h"
 #include <stdio.h>
 #include <stdlib.h>
 
-struct channel { unsigned char instance[16],lease[16],queue[65536]; size_t used; bool failed; };
+struct channel { unsigned char instance[16],lease[16],queue[65536]; size_t used; bool failed,motion_tail; };
 static void record(struct channel *c,unsigned type,const void *bytes,size_t size) {
     if (size>sizeof(c->queue)-WR_HEADER || c->used>sizeof(c->queue)-WR_HEADER-size) { c->failed=true;return; }
+    c->motion_tail=false;
     wr_header(c->queue+c->used,type,(unsigned)size,c->instance,c->lease); c->used+=WR_HEADER;
     if (size) memcpy(c->queue+c->used,bytes,size);
     c->used+=size;
@@ -18,7 +20,15 @@ static void record(struct channel *c,unsigned type,const void *bytes,size_t size
 static void reply(void *data,const void *bytes,size_t size) { record(data,WR_VT_REPLY,bytes,size); }
 static void input(void *data,unsigned kind,unsigned first,unsigned second) {
     unsigned char body[12];wr_put(body,kind);wr_put(body+4,first);wr_put(body+8,second);
-    record(data,WR_INPUT,body,sizeof(body));
+    struct channel *c=data;
+    /* Only the last complete, unsent motion can be replaced. A button, key,
+     * wheel, ACK or partial write always preserves the preceding position. */
+    if (kind==WR_MOTION && c->motion_tail && c->used>=WR_HEADER+sizeof(body)) {
+        memcpy(c->queue+c->used-sizeof(body),body,sizeof(body));
+        return;
+    }
+    record(c,WR_INPUT,body,sizeof(body));
+    c->motion_tail=kind==WR_MOTION;
 }
 static void usage(void) {
     puts("usage: ssh-wayremote [--relay PATH] [connect|start|attach|status|exec|stop] TARGET [-- PROGRAM ARG...]\n"
@@ -41,7 +51,11 @@ int viewer(struct transport *t, bool remote_viewer) {
     for (;;) {
         SDL_Event event; unsigned budget=0;
         while (budget++<128 && SDL_PollEvent(&event)) {
-            redraw=true;int a=frontend_event(&f,&event);
+            if (event.type==SDL_EVENT_WINDOW_EXPOSED || event.type==SDL_EVENT_WINDOW_SHOWN ||
+                event.type==SDL_EVENT_WINDOW_RESTORED || event.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                event.type==SDL_EVENT_WINDOW_RESIZED || event.type==SDL_EVENT_RENDER_TARGETS_RESET)
+                redraw=true;
+            int a=frontend_event(&f,&event);
             if (ready && !action) input_event(&keys,&f,&event,a!=0,input,&c);
             if (a && !action) action=a;
         }
@@ -86,6 +100,10 @@ int viewer(struct transport *t, bool remote_viewer) {
                 }
             }
             if (!action && offset<(size_t)count && !decoder_feed(d,bytes+offset,(size_t)count-offset)) { result=WR_PROTOCOL;break; }
+        }
+        if (ready && !f.local_cursor && decoder_local_cursor(d)) {
+            f.local_cursor=true;
+            SDL_ShowCursor();
         }
         if (ready && !action && SDL_GetTicks()>=paint && (redraw || decoder_frame(d)!=shown)) {
             if (!frontend_draw(&f,decoder_frame(d)?decoder_frame_pixels(d):NULL)) break;

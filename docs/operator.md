@@ -79,6 +79,11 @@ exclusive viewer or startup transition holds admission: close that viewer or
 wait for startup; there is no takeover. A broken transport eventually releases
 its lease; check status and attach again.
 
+The client requests OpenSSH compression with `-C`. Current peers use a native
+local pointer and lossless vertical scroll copies. Motion still reaches
+applications, and hover effects and drags stream the resulting pixel changes.
+Older peers can continue to use host-drawn pointers and ordinary RGB patches.
+
 Input uses US physical key positions with both press/release edges, modifiers,
 navigation and function keys; IME text is not forwarded. Alt+F1 changes app
 focus. Drag a titlebar or border when the application provides one. Alt+left

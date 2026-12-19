@@ -11,6 +11,7 @@ int main(int argc,char **argv) {
     unsigned char chunk[16384];size_t n;
     while((n=fread(chunk,1,sizeof(chunk),in)))if(!decoder_feed(d,chunk,n))return 1;
     if(ferror(in) || decoder_frame(d)!=1)return 1;
+    f.local_cursor=decoder_local_cursor(d);
     const unsigned char *rgb=decoder_frame_pixels(d);
     fclose(in);
     /* Exercise minimized suspension and restored redraw with real SDL events. */
@@ -22,12 +23,12 @@ int main(int argc,char **argv) {
     if(f.suspended || !frontend_draw(&f,rgb))return 1;
     SDL_WarpMouseInWindow(f.window,atoi(argv[1])/2,atoi(argv[2])/2);
     SDL_Delay(30);SDL_PumpEvents();
-    if(!frontend_draw(&f,rgb) || SDL_CursorVisible())return 1;
+    if(!frontend_draw(&f,rgb) || SDL_CursorVisible()!=f.local_cursor)return 1;
     if(atoi(argv[2])==768) {
         SDL_WarpMouseInWindow(f.window,0,0);SDL_Delay(30);SDL_PumpEvents();
         if(!frontend_draw(&f,rgb) || !SDL_CursorVisible())return 1;
     }
-    printf("display_scale=%.1f cursor_image=hidden cursor_border=%s\n",SDL_GetWindowDisplayScale(f.window),atoi(argv[2])==768?"shown":"no-border");
+    printf("display_scale=%.1f cursor_image=%s cursor_border=%s\n",SDL_GetWindowDisplayScale(f.window),f.local_cursor?"local":"hidden",atoi(argv[2])==768?"shown":"no-border");
     /* Read the actual rendered target, not the decoder or source texture. */
     SDL_Surface *s=SDL_RenderReadPixels(f.renderer,NULL);
     if(!s || !SDL_SaveBMP(s,argv[4]))return 1;
