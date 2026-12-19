@@ -138,6 +138,43 @@ class Pacing(unittest.TestCase):
         self.observed.append(dict(pressureReadable=count[0],capacity=capacity,stalledBefore=before,stalledAfter=after))
         return capacity
 
+    def test_pointer_motion_bandwidth(self):
+        log=self.root/'pointer.log'
+        pid,_=self.start(owner.CLIENT,str(log),'1','none')
+        self.wait(lambda:log.exists() and 'PAINT top' in log.read_text())
+        results=[]
+        for mask in (5,15):
+            offer=f'\x1b[=1;{mask};96s\x1b[?63;4c'.encode()
+            process,generation,lease=self.attach(offer)
+            first,frame=self.read_frame(process)
+            self.send(process,generation,lease,9,b'\x1b[=1n')
+            self.wait(lambda:not self.metrics()['awaiting_ack'])
+            if mask==15:
+                # The prior lease left a visible software cursor. Its old
+                # image must be absent even from this lease's first frame.
+                expected=windows.oracle([(1,40,50,160,100,False)])[len(windows.HEADER):]
+                self.cross_decode(first,expected,'cursor-free')
+            before=self.metrics()
+            received=0
+            offset=len(log.read_text())
+            for i in range(12):
+                self.send(process,generation,lease,7,struct.pack('!III',2,60+i*10,70+i*5))
+                point=f'{20+i*10}.00 {20+i*5}.00'
+                self.wait(lambda:point in log.read_text()[offset:])
+                if select.select([process.stdout],[],[],.09)[0]:
+                    packet,frame=self.read_frame(process)
+                    received+=len(packet)
+                    self.send(process,generation,lease,9,f'\x1b[={frame}n'.encode())
+            after=self.metrics()
+            results.append(dict(mask=mask,bytes=received,frames=frame-1,
+                jobs=after['jobs']-before['jobs'],captures=after['generation']-before['generation']))
+            process.stdin.close();self.assertEqual(process.wait(timeout=3),0)
+            self.wait(lambda:'detached' in self.run_host('status').stdout)
+        (self.evidence/'pointer.json').write_text(json.dumps(results))
+        self.assertGreater(results[0]['bytes'],0)
+        self.assertEqual(results[1],dict(mask=15,bytes=0,frames=0,jobs=0,captures=0))
+        self.end(pid)
+
     def test_slow_reads_coalesce_damage_and_ignore_premature_and_foreign_ack(self):
         pid=self.start_noise();process,generation,lease=self.attach()
         capacity=self.pipe_pressure(process);before=self.metrics()
@@ -179,7 +216,10 @@ class Pacing(unittest.TestCase):
         after=self.metrics();self.assertEqual(after['stalls'],before['stalls']+1)
         self.assertEqual(after['jobs'],before['jobs']);self.assertGreater(after['callbacks'],before['callbacks'])
         self.assertIn('detached',self.run_host('status').stdout)
-        seed=self.pause_noise();again,generation,lease=self.attach();fresh,id1=self.read_frame(again)
+        seed=self.pause_noise()
+        # A profile-5 peer has no negotiated scroll rejection channel.
+        again,generation,lease=self.attach(b'\x1b[=1;5;96s\x1b[?63;4c')
+        fresh,id1=self.read_frame(again)
         self.assertEqual(id1,1);self.cross_decode(fresh,noise_rgb(seed),'after-stall-full')
         self.send(again,generation,lease,9,b'\x1b[=1x')
         self.assertEqual(again.wait(timeout=3),6);again.stdin.close()
@@ -192,7 +232,7 @@ class Pacing(unittest.TestCase):
         capacity=self.pipe_pressure(process)
         partial=relay.exact(process.stdout,128)
         self.assertIn(b'\x1bP=1;0;0;1280;720;',partial)
-        self.assertNotIn(b'\x1b\\',partial)
+        self.assertNotIn(b'\x1b\\',partial[partial.index(b'\x1bP=1;0;0;1280;720;'):])
         process.kill();process.wait(timeout=3);process.stdin.close()
         self.wait(lambda:'detached' in self.run_host('status').stdout)
         self.wait(lambda:not self.metrics()['job_active'])

@@ -1,7 +1,9 @@
 # Composed desktop snapshots
 
 The host listens to successful output buffer commits after scene composition,
-including the software output cursor. It reads the buffer with paired read-only
+including a software output cursor only for legacy viewers and diagnostics.
+Current viewers use the local pointer, so motion alone never damages the output.
+The host reads the buffer with paired read-only
 wlroots data access and copies it into owner storage as top-down packed RGB.
 XRGB8888, ARGB8888, XBGR8888 and ABGR8888 are supported. Output dimensions must
 match the fixed 1280×720 canvas; row padding is excluded and invalid strides,

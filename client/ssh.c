@@ -94,8 +94,8 @@ int ssh_relay(int argc,char **argv) {
         transport_child(parent);
         if(dup2(up[0],0)<0 || dup2(down[1],1)<0) _exit(1);
         close(up[0]);close(up[1]);close(down[0]);close(down[1]);
-        if(*config) execlp("ssh","ssh","-T","-oConnectTimeout=10","-oServerAliveInterval=5","-oServerAliveCountMax=2","-F",config,"--",target,ssh_command(),(char *)NULL);
-        else execlp("ssh","ssh","-T","-oConnectTimeout=10","-oServerAliveInterval=5","-oServerAliveCountMax=2","--",target,ssh_command(),(char *)NULL);
+        if(*config) execlp("ssh","ssh","-T","-C","-oConnectTimeout=10","-oServerAliveInterval=5","-oServerAliveCountMax=2","-F",config,"--",target,ssh_command(),(char *)NULL);
+        else execlp("ssh","ssh","-T","-C","-oConnectTimeout=10","-oServerAliveInterval=5","-oServerAliveCountMax=2","--",target,ssh_command(),(char *)NULL);
         perror("ssh");_exit(WR_ERROR);
     }
     close(up[0]);close(down[1]);if(pid<0){close(up[1]);close(down[0]);return WR_ERROR;}

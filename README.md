@@ -78,9 +78,12 @@ desktop. Ctrl+C inside the desktop goes to the focused app. Losing SSH or an
 unexpected viewer exit detaches. SIGINT/SIGTERM to the host cleanly stop it;
 SIGKILL destroys the session and no program can recover its state.
 
-The fixed desktop is 1280×720, scale 1, with US physical-key input, software
-pointer, mouse buttons and wheel. The viewer preserves aspect ratio at different
-window sizes and display scales. X11 apps use optional host Xwayland.
+The fixed desktop is 1280×720, scale 1, with US physical-key input, mouse
+buttons and wheel. The viewer draws the native pointer locally, so moving over
+unchanged content sends no desktop pixels back. When scrolling, the host reuses
+matching rows from the last acknowledged image and sends the exposed bands.
+The viewer preserves aspect ratio at different window sizes and display
+scales. X11 apps use optional host Xwayland.
 
 | Action | Control inside the viewer |
 | --- | --- |

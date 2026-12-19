@@ -1,7 +1,7 @@
 #ifndef WR_FRONTEND_H
 #define WR_FRONTEND_H
 #include <SDL3/SDL.h>
-struct frontend { SDL_Window *window; SDL_Renderer *renderer; SDL_Texture *texture; SDL_FRect viewport; bool suspended; };
+struct frontend { SDL_Window *window; SDL_Renderer *renderer; SDL_Texture *texture; SDL_FRect viewport; bool suspended,local_cursor; };
 bool frontend_open(struct frontend *, int width, int height);
 bool frontend_draw(struct frontend *, const unsigned char *rgb);
 bool frontend_viewport(struct frontend *, int *width, int *height);

@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 struct output { FILE *replies; st_vt *vt; struct decoder *decoder; const char *path; size_t bytes; };
+static void pointer(void *data,int w,int h,int x,int y,const uint32_t *pixels) {
+    (void)data;(void)pixels;
+    if (w || h || x!=1 || y) exit(3);
+}
 static void save(const char *path,const uint8_t *pixels,size_t bytes) {
     if (!pixels) return;
     FILE *file=fopen(path,"wb");if (!file) exit(3);
@@ -34,6 +38,8 @@ int main(int argc,char **argv) {
             .registers=256,.max_width=width,.max_height=height};
         out.vt=st_vt_create(&config,reply,&out);
         if (!out.vt) return 3;
+        if (st_vt_set_pointer_handler(out.vt,pointer,NULL)<0) return 3;
+        st_vt_enable_xsixel_scroll(out.vt);
         st_vt_enable_rgb24(out.vt,96);st_vt_enable_xsixel_frame_acks(out.vt);st_vt_enable_sixel_plus(out.vt);
     } else { out.decoder=decoder_create(width,height,columns,rows,reply,&out);if (!out.decoder) return 3; }
     unsigned char byte;bool ok=true;

@@ -26,8 +26,10 @@ Only `local` is accepted when injecting a relay. Normal targets use OpenSSH.
 
 One window presents the fixed RGB desktop with nearest-neighbor,
 aspect-preserving scaling and black borders. Display scaling changes the
-presentation, never the desktop geometry. The local pointer is hidden over
-the desktop; its software cursor is part of the received pixels.
+presentation, never the desktop geometry. The viewer negotiates the native pointer once.
+The operating system moves it immediately, even while a frame is in flight.
+Older hosts draw a software cursor in the image. For those hosts the viewer
+hides its local pointer only inside the viewport.
 Close or Ctrl+Shift+D detaches. Ctrl+Shift+Q and terminal SIGINT request stop.
 Window keyboard Ctrl+C is reserved for remote input. On broken transport,
 the viewer reports failure and the persistent desktop remains discoverable.
@@ -64,8 +66,9 @@ until the final held button is released, including across popups and empty
 background. Applications can request interactive move and resize from their
 main surface or a decoration subsurface. Alt+left drag moves and Alt+right
 drag resizes managed windows even without decorations. Alt+Space opens
-the window menu. The host
-uses a wlr_cursor with the built-in software arrow, visible after first motion.
+the window menu. Adjacent unsent motions share one position update.
+Keys, buttons, wheel events and partially written records preserve ordering.
+Mouse events alone do not trigger a texture upload or a new presentation.
 Focus loss, minimize and lease termination release all held keys/buttons and
 cancel grabs. Surface unmap/destruction cancels its pointer drag.
 

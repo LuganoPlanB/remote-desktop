@@ -46,7 +46,7 @@ struct encode_job {
     uint64_t generation;
     unsigned frame;
     struct wire_bytes packet;
-    bool ok;
+    bool ok,scroll;
     atomic_bool *hold,*waiting;
 };
 struct session {
@@ -77,19 +77,7 @@ static void *encode(void *data) {
         struct timespec pause={.tv_nsec=1000000};nanosleep(&pause,NULL);
     }
     atomic_store(job->waiting,false);
-    int left=1280,top=720,right=0,bottom=0;
-    if (!job->previous) { left=top=0;right=1280;bottom=720; }
-    else for (int y=0;y<720;y++) for (int x=0;x<1280;x++) {
-        size_t offset=((size_t)y*1280+x)*3;
-        if (memcmp(job->rgb+offset,job->previous+offset,3)) {
-            if (x<left) left=x;
-            if (y<top) top=y;
-            if (x+1>right) right=x+1;
-            if (y+1>bottom) bottom=y+1;
-        }
-    }
-    job->ok=right<=left || bottom<=top || wire_encode(&job->packet,job->rgb,1280,720,
-        left,top,right-left,bottom-top,job->frame);
+    job->ok=wire_encode_delta(&job->packet,job->rgb,job->previous,1280,720,job->frame,job->scroll);
     if (job->packet.size>PACKET_CAP) job->ok=false;
     uint64_t one=1;
     while (write(job->notification,&one,sizeof(one))<0 && errno==EINTR) {}
@@ -109,6 +97,7 @@ static void release_viewer(struct connection *peer) {
     struct session *session = peer->session;
     if (session->viewer != peer) return;
     desktop_input_reset(session->desktop);
+    desktop_local_cursor(session->desktop,true);
     session->viewer = NULL;
 }
 static void drop(struct connection *peer) {
@@ -170,11 +159,13 @@ static void schedule_encode(struct session *session) {
     if (!job) { drop(peer);return; }
     size_t bytes=1280*720*3;
     job->rgb=malloc(bytes);
-    if (peer->last_rgb) job->previous=malloc(bytes);
-    if (!job->rgb || (peer->last_rgb && !job->previous)) { job_free(job);drop(peer);return; }
+    if (!job->rgb) { job_free(job);drop(peer);return; }
     memcpy(job->rgb,capture->rgb,bytes);
-    if (peer->last_rgb) memcpy(job->previous,peer->last_rgb,bytes);
+    /* Exactly one job can own this acknowledged baseline. */
+    job->previous=peer->last_rgb;
+    peer->last_rgb=NULL;
     memcpy(job->lease,peer->lease,16);job->generation=capture->generation;
+    job->scroll=peer->wire.features & WIRE_SCROLL;
     job->frame=peer->wire.frame==WIRE_FRAME_MAX?1:peer->wire.frame+1;
     job->notification=session->notification;
     job->hold=&session->hold;job->waiting=&session->waiting;
@@ -272,6 +263,7 @@ static bool record(struct connection *peer) {
         if ((size && (size!=4 || wr_get(body)!=1)) || peer->negotiated) return reject(peer, type, WR_PROTOCOL);
         peer->negotiated = true;
         peer->graphics_mode=size==4;
+        desktop_local_cursor(session->desktop,true);
         if (peer->graphics_mode) peer->wire_deadline=now_ms()+REQUEST_MS;
         if (!reply(peer,type,WR_OK,0)) return false;
         if (peer->graphics_mode) {
@@ -285,15 +277,30 @@ static bool record(struct connection *peer) {
     } else if (!peer->negotiated) return reject(peer, type, WR_PROTOCOL);
     else if (type==WR_VT_REPLY) {
         if (!peer->graphics_mode || !size || !wire_server_feed(&peer->wire,body,size)) return reject(peer,type,WR_PROTOCOL);
-        if (!peer->frame_sent) peer->wire.ack=0;
-        else if (peer->wire.ack==peer->wire.frame) peer->ack_deadline=0;
+        if (!peer->frame_sent) {
+            peer->wire.ack=0;
+            peer->wire.refresh=false;
+        } else if (peer->wire.ack==peer->wire.frame) {
+            peer->ack_deadline=0;
+            if (peer->wire.refresh) {
+                free(peer->last_rgb);
+                peer->last_rgb=NULL;
+                peer->generation=0;
+                peer->wire.refresh=false;
+            }
+        }
         if (peer->wire.stage==2 && !peer->selected) {
             /* Finish capability selection before handing pixels to the worker. */
-            const char selection[]="\033[=1;5s\033[=1;1280;720;160;45t";
-            if (peer->graphics) return reject(peer,type,WR_PROTOCOL);
-            peer->graphics=malloc(sizeof(selection)-1);
+            bool local=peer->wire.features & WIRE_CURSOR;
+            desktop_local_cursor(session->desktop,local);
+            char selection[96];
+            int length=snprintf(selection,sizeof(selection),"\033[=1;%us\033[=1;1280;720;160;45t%s%s",
+                peer->wire.features,peer->wire.features & WIRE_SCROLL ? "\033[=1w" : "",
+                local ? "\033P=1;0;0;1;0p\033\\" : "");
+            if (peer->graphics || length<0 || (size_t)length>=sizeof(selection)) return reject(peer,type,WR_PROTOCOL);
+            peer->graphics=malloc(length);
             if (!peer->graphics) return false;
-            memcpy(peer->graphics,selection,sizeof(selection)-1);peer->graphics_size=sizeof(selection)-1;peer->graphics_sent=0;
+            memcpy(peer->graphics,selection,length);peer->graphics_size=length;peer->graphics_sent=0;
             peer->selected=true;
         }
         peer->expires=now_ms()+HEARTBEAT_MS;interest(peer);return true;

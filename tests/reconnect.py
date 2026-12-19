@@ -299,6 +299,56 @@ class Reconnect(unittest.TestCase):
             os.kill(noise_pid,signal.SIGTERM)
             self.wait(lambda:not Path(f'/proc/{noise_pid}').exists())
 
+    def test_one_line_terminal_scroll(self):
+        # Fill a real PTY, then advance exactly one row on demand. Hide the
+        # blinking text caret so only the terminal contents change.
+        script=r"""
+from pathlib import Path
+import random,time
+rng=random.Random(44)
+def line():
+    return ''.join(chr(rng.randrange(65,91)) for _ in range(60))
+print('\033[?25l'+'\n'.join(line() for _ in range(60)),end='',flush=True)
+Path('/tmp/remote/filled').touch()
+while not Path('/tmp/remote/advance').exists(): time.sleep(.01)
+print('\n'+line(),end='',flush=True)
+time.sleep(30)
+"""
+        result=self.cli('start','fixture','--','foot','--config=/dev/null','-w','830x450',
+                        '-f','DejaVu Sans Mono:pixelsize=16','/usr/bin/python3','-c',script)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.wait(lambda:(self.home/'filled').exists())
+        self.wait(lambda:self.metrics()['generation']>=2)
+        p,g,l=self.raw()
+        first,number=pacing.Pacing.read_frame(self,p)
+        self.assertEqual(number,1)
+        p.stdin.write(relay.frame(9,g,l,b'\x1b[=1n'));p.stdin.flush()
+        (self.home/'advance').touch()
+        second,number=pacing.Pacing.read_frame(self,p)
+        self.assertEqual(number,2)
+        (self.evidence/'scroll.stream').write_bytes(wire.QUERY+first+second)
+        self.assertRegex(second,rb'^\x1b\[=1;1;[0-9;]+v')
+        p.stdin.write(relay.frame(6,g,l));p.stdin.flush();p.communicate(timeout=8)
+        self.assertEqual(p.returncode,0);self.logout()
+        # Compare the reconstruction to a fresh, independent full snapshot.
+        p,g,l=self.raw();refresh,number=pacing.Pacing.read_frame(self,p)
+        self.assertEqual(number,1)
+        p.stdin.write(relay.frame(6,g,l));p.stdin.flush();p.communicate(timeout=8)
+        self.assertEqual(p.returncode,0)
+        def decode(name,stream):
+            path=self.evidence/name
+            result=subprocess.run([BUILD/'host/wire-decoder','guard','1280','720','160','45',path,
+                                   self.evidence/(name+'.replies')],input=wire.QUERY+stream,timeout=10)
+            self.assertEqual(result.returncode,0)
+            return path.read_bytes()
+        new=decode('scrolled',first+second)
+        self.assertEqual(new,decode('fresh',refresh))
+        old=(self.evidence/'scrolled.frame1.rgb').read_bytes()
+        plain=subprocess.check_output([BUILD/'host/wire-tool','delta','1280','720','2','0'],input=old+new,timeout=5)
+        self.assertLess(len(second),len(plain))
+        self.observed.append(dict(scrollBytes=len(second),plainBytes=len(plain)))
+        self.assertEqual(self.cli('stop','fixture').returncode,0)
+
     def test_partial_terminal_and_counter_24_cycles_matrix(self):
         cycles=0
         for w,h in ((1280,720),(1024,768)):

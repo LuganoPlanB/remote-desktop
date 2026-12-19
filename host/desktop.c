@@ -58,7 +58,7 @@ struct desktop {
     struct wl_listener new_xsurface;
     struct capture capture;
     struct wlr_cursor *cursor;
-    bool cursor_visible, held_keys[768], held_buttons[8];
+    bool cursor_visible, local_cursor, held_keys[768], held_buttons[8];
     unsigned held_count;
     struct wlr_surface *pointer_grab_surface;
     struct wl_listener pointer_grab_destroy, pointer_grab_unmap;
@@ -240,8 +240,17 @@ static struct window *window_at(struct desktop *desktop, struct wlr_surface **su
     while (tree && !tree->node.data) tree = tree->node.parent;
     return tree ? tree->node.data : NULL;
 }
+void desktop_local_cursor(struct desktop *desktop, bool enabled) {
+    desktop->local_cursor=enabled;
+    if (enabled && desktop->cursor_visible) {
+        show_cursor(desktop,-1,-1);
+        /* Never give a new lease a snapshot containing the old pointer. */
+        desktop->capture.needs_full=true;
+        wlr_output_schedule_frame(desktop->output);
+    }
+}
 void desktop_pointer_motion(struct desktop *desktop, double x, double y) {
-    if (!show_cursor(desktop,(int)x,(int)y)) return;
+    if (!desktop->local_cursor && !show_cursor(desktop,(int)x,(int)y)) return;
     desktop->pointer_x=x;desktop->pointer_y=y;
     if (desktop->menu.node) {
         menu_motion(&desktop->menu, x, y);
