@@ -137,9 +137,13 @@ SetEnv LANG=C.UTF-8
         self.restart_with_path(tools,system=False)
 
     def test_missing_xwayland_warns_only_at_creation(self):
-        with self.server_config.open('a') as config:
-            config.write('SetEnv WLR_XWAYLAND=/absent-Xwayland\n')
+        # sshd uses the first SetEnv directive. Keep the override alongside
+        # LANG and PATH so a runner's installed Xwayland cannot mask this case.
+        self.server_config.write_text(self.server_config.read_text().replace(
+            'SetEnv LANG=C.UTF-8', 'SetEnv LANG=C.UTF-8 WLR_XWAYLAND=/absent-Xwayland'))
         self.restart_with_path('/usr/bin')
+        probe = run('ssh', '-F', self.config, 'fixture', 'printenv WLR_XWAYLAND')
+        self.assertEqual(probe.stdout, b'/absent-Xwayland\n', probe.stderr)
         result = self.cli('start', 'fixture', '--', '/bin/sleep', '600')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b'Xwayland executable not found', result.stderr)
