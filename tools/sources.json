@@ -68,6 +68,7 @@
     "name": "xorgproto",
     "version": "2024.1",
     "url": "https://www.x.org/releases/individual/proto/xorgproto-2024.1.tar.xz",
+    "mirror": "https://sources.buildroot.net/xorgproto/xorgproto-2024.1.tar.xz",
     "file": "xorgproto-2024.1.tar.xz",
     "sha256": "372225fd40815b8423547f5d890c5debc72e88b91088fbfb13158c20495ccb59"
   },
@@ -75,6 +76,7 @@
     "name": "xau",
     "version": "1.0.12",
     "url": "https://www.x.org/releases/individual/lib/libXau-1.0.12.tar.xz",
+    "mirror": "https://sources.buildroot.net/xlib_libXau/libXau-1.0.12.tar.xz",
     "file": "libXau-1.0.12.tar.xz",
     "sha256": "74d0e4dfa3d39ad8939e99bda37f5967aba528211076828464d2777d477fc0fb"
   },
