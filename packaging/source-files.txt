@@ -1,5 +1,6 @@
 .gitignore
 BUILD.md
+LICENSE
 README.md
 client/CMakeLists.txt
 client/bootstrap.sh

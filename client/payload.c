@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later
  * SHA-256 implementation from the FIPS 180-4 algorithm, written for this project.
  */
 #define _GNU_SOURCE
@@ -73,7 +74,7 @@ int payload_unpack(unsigned char **bytes,size_t *length,const char **expected) {
 int payload_cli(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--payload-info")) { puts(host_inventory);return 0; }
     if(strcmp(argv[1],"--extract-host") || (argc!=3 && argc!=5)) {
-        fprintf(stderr,"usage: ssh-wayremote --payload-info | --extract-host NEW_PATH [OS CPU]\n");return 2;
+        fprintf(stderr,"usage: plan-b-remote --payload-info | --extract-host NEW_PATH [OS CPU]\n");return 2;
     }
     if(argc==5 && (strcmp(argv[3],"linux") || strcmp(argv[4],"x86_64"))) {
         fprintf(stderr,"unsupported host target (available: linux x86_64)\n");return 2;

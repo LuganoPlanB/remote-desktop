@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Reference mode feeds the pinned VT directly without the production guard. */
 #include "../client/decoder.h"
 #include "vt/vt.h"

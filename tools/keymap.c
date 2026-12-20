@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Offline asset regeneration helper; run against the pinned xkeyboard-config tree. */
 #include <stdio.h>
 #include <stdlib.h>

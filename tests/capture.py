@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Compare current composed snapshots to an independent per-pixel RGB oracle."""
 import re
 import subprocess
@@ -101,7 +103,7 @@ class Capture(unittest.TestCase):
         self.assertNotIn('READY ',result.stdout)
         self.assertEqual(result.stderr.count('CAPTURE readback failed'),4)
         self.assertIn('CAPTURE retries exhausted',result.stderr)
-        self.assertFalse((self.root/'wayremote-0').exists())
+        self.assertFalse((self.root/'plan-b-remote-0').exists())
 
 
 if __name__=='__main__': unittest.main(verbosity=2)

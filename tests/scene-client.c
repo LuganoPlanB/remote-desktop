@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Deterministic native Wayland client; no toolkit or inherited display. */
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
@@ -132,7 +134,7 @@ int main(int argc, char **argv) {
             !client.shell || client.outputs != 1 || client.seats != 1 ||
             client.subcompositors != 1) return 2;
     puts("REGISTRY compositor shm xdg-shell output=1 seat=1 subcompositor=1");
-    char name[] = "/tmp/wayremote-fixture-XXXXXX";
+    char name[] = "/tmp/plan-b-remote-fixture-XXXXXX";
     int fd = mkstemp(name); unlink(name);
     size_t size = (size_t)client.width * client.height * 4 * 3;
     if (fd < 0 || ftruncate(fd, (off_t)size) < 0) return 3;

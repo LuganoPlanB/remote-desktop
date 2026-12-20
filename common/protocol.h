@@ -1,5 +1,7 @@
-#ifndef WAYREMOTE_PROTOCOL_H
-#define WAYREMOTE_PROTOCOL_H
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef PLAN_B_REMOTE_PROTOCOL_H
+#define PLAN_B_REMOTE_PROTOCOL_H
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -10,7 +12,7 @@ enum { WR_HEADER = 48, WR_MAX_BODY = 65536, WR_MAX_ARGC = 64,
     WR_REPLY = 0x8000, WR_HELLO = 1, WR_NEGOTIATE = 2, WR_PING = 3,
     WR_EXEC = 4, WR_STOP = 5, WR_DETACH = 6, WR_INPUT = 7, WR_QUIT = 8,
     WR_VT_REPLY = 9, WR_GRAPHICS = 10,
-    WR_TEST = 11, /* Only admitted by explicit SSH_WAYREMOTE_TESTING=1 fixtures. */
+    WR_TEST = 11, /* Only admitted by explicit PLAN_B_REMOTE_TESTING=1 fixtures. */
     WR_OK = 0, WR_ERROR = 1, WR_USAGE = 2, WR_ABSENT = 3, WR_BUSY = 4,
     WR_STALE = 5, WR_PROTOCOL = 6, WR_TIMEOUT = 7, WR_INTERRUPTED = 8,
     WR_STARTING = 1, WR_DETACHED = 2, WR_ATTACHED = 3, WR_STOPPING = 4 };

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "frontend.h"
 #include "decoder.h"
@@ -31,15 +33,23 @@ static void input(void *data,unsigned kind,unsigned first,unsigned second) {
     c->motion_tail=kind==WR_MOTION;
 }
 static void usage(void) {
-    puts("usage: ssh-wayremote [--relay PATH] [connect|start|attach|status|exec|stop] TARGET [-- PROGRAM ARG...]\n"
-         "TARGET is an OpenSSH destination; --ssh-config FILE selects SSH configuration.\n"
-         "--relay PATH with TARGET local injects an executable transport for local use.\n"
-         "--payload-info prints the embedded host inventory; --extract-host NEW_PATH [OS CPU] verifies and extracts it.\n"
-         "Default connect starts or attaches; start is detached; attach never creates.\n"
-         "Default app: foot (bundled over SSH if missing). exec adds an app. status and start are headless.\n"
-         "Alt+left drag: move. Alt+right drag: resize. Alt+Space: window menu.\n"
-         "Close / Ctrl+Shift+D: detach. Ctrl+Shift+Q / terminal SIGINT: stop desktop.\n"
-         "Exit: 0 success, 1 error, 2 usage, 3 absent, 4 busy, 5 stale, 6 protocol, 7 timeout, 8 uncertain stop.");
+    puts("usage: plan-b-remote [--ssh-config FILE] [COMMAND] TARGET [-- PROGRAM ARG...]\n"
+         "       plan-b-remote --help | --version | --payload-info | --extract-host NEW_PATH [OS CPU]\n"
+         "\n"
+         "Use an OpenSSH destination such as user@host or a host alias.\n"
+         "  connect  Open the desktop. Create it if needed. This is the default.\n"
+         "  start    Start a desktop without opening the viewer.\n"
+         "  attach   Open the viewer only if the desktop is running.\n"
+         "  status   Show the desktop state.\n"
+         "  exec     Open another application on the desktop.\n"
+         "  stop     Close all applications and end the session.\n"
+         "\n"
+         "The first application defaults to Foot. To add a window, run\n"
+         "  plan-b-remote exec user@host -- foot\n"
+         "Close the viewer or press Ctrl+Shift+D to detach. Ctrl+Shift+Q stops the desktop.\n"
+         "Alt+Space opens the window menu. Alt+left drag moves and Alt+right drag resizes.\n"
+         "For a local relay, use --relay PATH before the command and local as TARGET.\n"
+         "Exit codes: 0 success, 1 error, 2 usage, 3 absent, 4 busy, 5 stale, 6 protocol, 7 timeout, 8 uncertain stop.");
 }
 int viewer(struct transport *t, bool remote_viewer) {
     struct frontend f={0}; struct channel c={0}; struct decoder *d=NULL;
@@ -92,7 +102,7 @@ int viewer(struct transport *t, bool remote_viewer) {
                 greeting[used++]=(char)ch;
                 if (ch=='\n') {
                     char instance[33],lease[33];int consumed=0;greeting[used]=0;
-                    if (sscanf(greeting,"WAYREMOTE/1 attached instance=%32s lease=%32s\n%n",instance,lease,&consumed)!=2 ||
+                    if (sscanf(greeting,"PLAN-B-REMOTE/1 attached instance=%32s lease=%32s\n%n",instance,lease,&consumed)!=2 ||
                         consumed!=(int)used || !wr_unhex(c.instance,instance) || !wr_unhex(c.lease,lease)) { result=WR_PROTOCOL;goto cleanup; }
                     ready=true;
                     if (!frontend_open(&f,1280,720)) { fprintf(stderr,"SDL: %s\n",SDL_GetError());goto cleanup; }
@@ -119,9 +129,9 @@ cleanup:
 }
 int client_main(int argc,char **argv) {
     if (argc>1 && (!strcmp(argv[1],"--payload-info") || !strcmp(argv[1],"--extract-host"))) return payload_cli(argc,argv);
-    const char *relay="ssh-wayremote-host",*verb="connect",*config="";int i=1;bool injected=false;
+    const char *relay="plan-b-remote-host",*verb="connect",*config="";int i=1;bool injected=false;
     if (argc==2 && !strcmp(argv[1],"--help")) { usage();return 0; }
-    if (argc==2 && !strcmp(argv[1],"--version")) { puts("ssh-wayremote " WR_VERSION " SIXEL+ v1 host=linux/x86_64 protocol=1");return 0; }
+    if (argc==2 && !strcmp(argv[1],"--version")) { puts("plan-b-remote " WR_VERSION " SIXEL+ v1 host=linux/x86_64 protocol=1\nCopyright (C) 2026-2027 Denis Roio, Plan-B foundation\nGPLv3+ (GNU GPL version 3 or later). No warranty.");return 0; }
     if (i<argc && !strcmp(argv[i],"--relay")) { if (i+1>=argc) return WR_USAGE;relay=argv[i+1];injected=true;i+=2; }
     if (i<argc && !strcmp(argv[i],"--ssh-config")) { if (i+1>=argc) return WR_USAGE;config=argv[i+1];i+=2; }
     if (i<argc && (!strcmp(argv[i],"connect") || !strcmp(argv[i],"start") || !strcmp(argv[i],"attach") || !strcmp(argv[i],"status") || !strcmp(argv[i],"exec") || !strcmp(argv[i],"stop"))) verb=argv[i++];

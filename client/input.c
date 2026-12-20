@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* GPL-3.0-or-later. Explicit USB HID (SDL physical) -> Linux evdev map.
  * Unlisted physical keys are unsupported and never converted arithmetically. */
 #include "input.h"

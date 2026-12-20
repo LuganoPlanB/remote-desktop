@@ -1,5 +1,7 @@
-#ifndef SSH_WAYREMOTE_CAPTURE_H
-#define SSH_WAYREMOTE_CAPTURE_H
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef PLAN_B_REMOTE_CAPTURE_H
+#define PLAN_B_REMOTE_CAPTURE_H
 #include <stdbool.h>
 #include <stdint.h>
 #include <pixman.h>

@@ -1,6 +1,8 @@
-# Build and acceptance checks
+# Build and test plan-b-remote
 
-Build the static host and native release client from populated pinned sources:
+## Linux build
+
+On Linux x86-64, build the static host and local client, then run the test suite.
 
 ```sh
 tools/build-host --build-dir build/host-build
@@ -8,6 +10,8 @@ python3 tools/build-client --host-build-dir build/host-build
 python3 tools/prepare-foot.py --download --cache-only
 tools/check all
 ```
+
+## Windows clients
 
 To cross-compile the Windows x64 console client on Linux, first build the
 native client above. Install the MinGW-w64 x86-64 GCC and G++ cross compilers,
@@ -19,7 +23,7 @@ python3 tools/build-client --offline --windows --host-build-dir build/host-build
 tools/release-client windows x86_64
 ```
 
-The executable is `build/windows/viewer/ssh-wayremote.exe`. The portable ZIP
+The executable is `build/windows/viewer/plan-b-remote.exe`. The portable ZIP
 in `build/windows/package/` includes the source and notices. Set `MINGW_NOTICE`
 to the MinGW-w64 copyright file if using a custom toolchain prefix.
 For Windows on Arm, put the UCRT LLVM-MinGW toolchain's `bin` first on
@@ -31,6 +35,8 @@ python3 tools/build-client --offline --windows-arm64 --host-build-dir build/host
 tools/release-client windows arm64
 ```
 
+## macOS clients
+
 For [macOS](docs/macos.md), use a native Intel or Apple silicon Mac running
 macOS 15 or newer with Xcode command line tools, Python 3.13, Ninja, CMake
 and aria2 for downloading SDL.
@@ -40,7 +46,7 @@ The build checks the host against the Linux inventory before embedding it.
 SDL is statically linked and zlib comes from macOS.
 
 ```sh
-linux="../ssh-wayremote-v$(cat VERSION)-linux-x86_64"
+linux="../plan-b-remote-v$(cat VERSION)-linux-x86_64"
 python3 tools/build-client --macos "$linux"
 tools/release-client macos "$(uname -m)" --linux-release "$linux"
 ```
@@ -50,6 +56,8 @@ The new ZIPs are in `build/windows-arm64/package/` and
 loopback Paramiko test server on its native platform. Paramiko is a test
 dependency only. See [Windows](docs/windows.md) for PowerShell examples.
 
+## Dependencies and offline builds
+
 Client builds on Linux use `dpkg-deb` to extract the pinned font. The build
 uses the verified Dyne musl x86-64 compiler to link foot statically. Run
 `python3 tools/build-client --fetch-only` to cache SDL and the terminal inputs
@@ -57,13 +65,13 @@ listed in `tools/foot-sources.json`. The Windows builds reuse the Linux build
 tree. macOS consumes `delivery/foot.tar.gz` from the matching Linux release.
 The standalone host builds do not need the terminal toolchain.
 
-The first two commands may download pinned archives. `--offline` makes their
+The Linux host and client builds may download pinned archives. `--offline` makes their
 cache requirement explicit. The optional foot command only populates verified
 test packages; no system install or managed host-build output is created.
-See [operator.md](docs/operator.md) for all runtime/CI prerequisites and
-`python3 tools/check-clean.py --help` for the clean-source full gate. The full
-gate always creates a fresh dependency tree; it also builds the packaged client,
-runs real loopback OpenSSH/foot acceptance, then checks operator examples.
+See [Testing and releases](docs/testing.md) for runtime and CI prerequisites and
+`python3 tools/check-clean.py --help` for a clean build. The clean build
+starts with a fresh dependency tree, packages the client and tests the guide’s
+examples over a local OpenSSH connection.
 Build and runtime checks need CMake, zlib/X11 development libraries, Xvfb,
 libXtst, Fontconfig, DejaVu Sans Mono, OpenSSH client/server and ccache in
 addition to the tools below. On minimal Debian-compatible test systems the
@@ -125,7 +133,7 @@ tools/check scene                # real wl_shm/xdg-shell clients, six integratio
 tools/check windows              # application lifecycle, three integration checks
 tools/check xwayland             # real X11/Wayland, fallback and session lifecycle
 tools/check all                  # fresh offline build and every delivered group
-build/host/ssh-wayremote-host --version  # prints compiled component versions
+build/host/plan-b-remote-host --version  # prints compiled component versions
 ```
 
 `--source-cache DIR` selects a previously populated archive cache. Every archive
@@ -165,7 +173,7 @@ version probe natively or under QEMU.
 The xwayland check uses the pinned executable as an installed fixture and
 also tests a system with no executable or XKB tools. It requires libX11 development files,
 Foot with a usable font and xeyes (Debian/Ubuntu package `x11-apps`).
-For an extracted runtime, set SSH_WAYREMOTE_X11_RUNTIME to its usr directory.
+For an extracted runtime, set PLAN_B_REMOTE_X11_RUNTIME to its usr directory.
 It executes under a private PID namespace and private /tmp, including real
 X11 input, mixed focus, move/resize, popups, reconnect and clean shutdown.
 
@@ -236,8 +244,8 @@ against the extracted root. Preserve the resulting output hash and notices.
 The fallback pointer in `host/cursor.h` is an original geometric drawing for
 this project, independent of cursor themes.
 
-`ssh-wayremote-host --desktop` runs the foreground compositor on the private
-`wayremote-0` socket under an existing owner-only `XDG_RUNTIME_DIR`. It uses one
+`plan-b-remote-host --desktop` runs the foreground compositor on the private
+`plan-b-remote-0` socket under an existing owner-only `XDG_RUNTIME_DIR`. It uses one
 1280x720 scale-1 headless output with Pixman, SHM, a #204080 background, xdg-shell,
 subcompositor and a seat without physical input discovery. No parent display is
 used. READY is published after the first successful composed buffer commit.
@@ -278,8 +286,8 @@ exec outcome notification for the owner.
 The foreground diagnostic options `--test-control PATH` (private FIFO) and
 `--test-control-fd FD` consume bounded newline records with tab-separated fields:
 `spawn` plus an argv, `motion X Y`, `button CODE STATE`, `key CODE STATE`, and
-`close`. This test adapter is separate from the future session protocol; the
-owner operation accepts the original argv including empty strings and newlines.
+`close`. The [session protocol](docs/session.md) accepts the original argument list,
+including empty strings and newlines.
 Tests drive real Wayland keyboard/pointer events and genuine xdg requests, compare
 eight named actual images at 1280x720 scale 1 with original 3x5 glyphs at font 1x,
 and preserve logs and PPMs under `build/scene-evidence/`. They check literal argv,

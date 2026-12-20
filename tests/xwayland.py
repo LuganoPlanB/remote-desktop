@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Real host Xwayland, mixed windows and optional-runtime behavior in Bubblewrap."""
 import os
 import json
@@ -22,8 +24,8 @@ class Xwayland(windows.Windows):
         root = Path(__file__).resolve().parents[1]
         pins = json.loads((root / 'tools/xwayland.json').read_text())
         cls.runtime = windows.BUILD / 'installed-xwayland'
-        if 'SSH_WAYREMOTE_X11_RUNTIME' in os.environ:
-            cls.runtime = Path(os.environ['SSH_WAYREMOTE_X11_RUNTIME']).resolve()
+        if 'PLAN_B_REMOTE_X11_RUNTIME' in os.environ:
+            cls.runtime = Path(os.environ['PLAN_B_REMOTE_X11_RUNTIME']).resolve()
         else:
             (cls.runtime / 'bin').mkdir(parents=True, exist_ok=True)
             server = cls.runtime / 'bin/Xwayland'
@@ -161,9 +163,9 @@ class Xwayland(windows.Windows):
         for mode in ('disabled','missing'):
             with self.subTest(mode=mode):
                 self.sequence=0
-                if mode=='disabled': self.env['SSH_WAYREMOTE_XWAYLAND']='0'
+                if mode=='disabled': self.env['PLAN_B_REMOTE_XWAYLAND']='0'
                 else:
-                    self.env.pop('SSH_WAYREMOTE_XWAYLAND',None)
+                    self.env.pop('PLAN_B_REMOTE_XWAYLAND',None)
                     self.env['WLR_XWAYLAND']='/absent-Xwayland'
                 process=self.start()
                 self.assertIn('XWAYLAND '+('disabled' if mode=='disabled' else 'unavailable'),self.read_log())
@@ -225,10 +227,10 @@ class Session(unittest.TestCase):
         self.assertEqual(before,after)
 
     def test_account_config_disables_xwayland_for_owner(self):
-        config=self.root/'.config/ssh-wayremote';config.mkdir(parents=True)
+        config=self.root/'.config/plan-b-remote';config.mkdir(parents=True)
         (config/'xwayland').write_text('0\n')
         self.env.update(HOME=str(self.root),PATH=str(self.runtime/'bin')+':/usr/bin:/bin')
-        self.env.pop('SSH_WAYREMOTE_XWAYLAND',None)
+        self.env.pop('PLAN_B_REMOTE_XWAYLAND',None)
         pid,_=self.start(owner.CLIENT,str(self.root/'native.log'),'1','none')
         self.wait(lambda:(self.root/'native.log').exists() and 'PAINT top' in (self.root/'native.log').read_text())
         self.assertIn('XWAYLAND disabled',(self.path/'owner.log').read_text())

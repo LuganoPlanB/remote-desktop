@@ -1,10 +1,12 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* GPL-3.0-or-later. Viewport and SDL lifecycle informed by ssh-desktop
  * src/sdl/frontend.c, Copyright 2026-2027 Dyne.org foundation. */
 #include "frontend.h"
 
 bool frontend_open(struct frontend *f, int width, int height) {
     if (!SDL_Init(SDL_INIT_VIDEO)) return false;
-    f->window=SDL_CreateWindow("ssh-wayremote",width,height,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    f->window=SDL_CreateWindow("plan-b-remote",width,height,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!f->window) return false;
     f->renderer=SDL_CreateRenderer(f->window,"software");
     if (!f->renderer) return false;

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later
  * Native console transport. Only the fixed bootstrap goes on the SSH command
  * line. Host program arguments use the same framed stdin protocol as on Linux. */
 #define WIN32_LEAN_AND_MEAN
@@ -201,7 +202,7 @@ int run_command(const char *relay, const char *config, const char *target,
     if (relay) {
         args[i++]=relay;args[i++]=verb;
         for (int j=0;j<argc;j++) args[i++]=argv[j];
-        if (view) SetEnvironmentVariableW(L"SSH_WAYREMOTE_CONFIRM_EXIT",L"1");
+        if (view) SetEnvironmentVariableW(L"PLAN_B_REMOTE_CONFIRM_EXIT",L"1");
     } else {
         args[i++]="ssh.exe";args[i++]="-T";args[i++]="-C";args[i++]="-oConnectTimeout=10";
         args[i++]="-oServerAliveInterval=5";args[i++]="-oServerAliveCountMax=2";

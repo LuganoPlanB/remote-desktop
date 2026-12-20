@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -216,14 +218,15 @@ int main(int argc, char **argv) {
         return desktop_main(argc - 2, argv + 2);
     if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--version") != 0 &&
             strcmp(argv[1], "--self-test") != 0 && strcmp(argv[1], "--help") != 0))) {
-        fprintf(stderr, "usage: ssh-wayremote-host [connect|start [-- PROGRAM ARG...]|attach|status|exec -- PROGRAM ARG...|stop|--version|--self-test|--help|--desktop [OPTIONS]]\n");
+        fprintf(stderr, "usage: plan-b-remote-host [connect|start [-- PROGRAM ARG...]|attach|status|exec -- PROGRAM ARG...|stop|--version|--self-test|--help|--desktop [OPTIONS]]\n");
         return 2;
     }
     if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-        puts("usage: ssh-wayremote-host [connect|start [-- PROGRAM ARG...]|attach|status|exec -- PROGRAM ARG...|stop|--version|--self-test|--help|--desktop [OPTIONS]]");
+        puts("usage: plan-b-remote-host [connect|start [-- PROGRAM ARG...]|attach|status|exec -- PROGRAM ARG...|stop|--version|--self-test|--help|--desktop [OPTIONS]]");
         return 0;
     }
-    printf("ssh-wayremote-host wlroots=%s wayland=%s pixman=%s zlib=%s xkbcommon=%s xwayland=%s version=%s\n",
+    printf("plan-b-remote-host wlroots=%s wayland=%s pixman=%s zlib=%s xkbcommon=%s xwayland=%s version=%s\n",
         WLR_VERSION_STR, WAYLAND_VERSION, pixman_version_string(), zlibVersion(), XKB_VERSION, embedded_xwayland_version(), WR_VERSION);
+    if (argc == 2 && !strcmp(argv[1], "--version")) puts("Copyright (C) 2026-2027 Denis Roio, Plan-B foundation\nGPLv3+ (GNU GPL version 3 or later). No warranty.");
     return argc == 2 && strcmp(argv[1], "--self-test") == 0 ? self_test() : 0;
 }

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* SIXEL+ v1 profile 5, independently implemented from the XLibre specification.
  * Wire reference: XLibre xserver 6df6e91a494b561a144e29b0623753ee1eb1a9b4,
  * hw/xsixel/SIXEL-PLUS.md (Dyne.org, X11 OR MIT OR AGPL-3.0-or-later).

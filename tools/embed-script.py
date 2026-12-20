@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Embed the fixed bootstrap command; variable arguments never enter shell text."""
 import json
 from pathlib import Path

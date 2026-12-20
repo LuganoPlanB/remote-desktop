@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Publish matching source, dependency inputs and notices beside the client."""
 import hashlib
 import json
@@ -11,7 +13,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 client, build = map(Path, sys.argv[1:])
 inventory = json.loads(subprocess.check_output([client.resolve(), '--payload-info']))
-host = (build / 'host/ssh-wayremote-host').read_bytes()
+host = (build / 'host/plan-b-remote-host').read_bytes()
 if inventory['sha256'] != hashlib.sha256(host).hexdigest() or inventory['size'] != len(host):
     raise ValueError('client payload differs from selected tested host; rebuild client')
 terminal = build / 'foot.tar.gz'
@@ -44,7 +46,7 @@ with tarfile.open(delivery / 'corresponding-source.tar.gz', 'w:gz') as archive:
         path = ROOT / relative
         if Path(relative).is_absolute() or '..' in Path(relative).parts or path.is_symlink() or not path.is_file():
             raise ValueError('invalid or missing release source: ' + relative)
-        archive.add(path, arcname='ssh-wayremote/' + relative, recursive=False)
+        archive.add(path, arcname='plan-b-remote/' + relative, recursive=False)
         source_hashes[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
 inventory['source_files'] = source_hashes
 inventory['source_archive_sha256'] = hashlib.sha256((delivery / 'corresponding-source.tar.gz').read_bytes()).hexdigest()

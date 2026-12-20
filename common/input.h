@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef WR_INPUT_H
 #define WR_INPUT_H
 /* WR_INPUT body: three big-endian u32 words, exactly 12 bytes.

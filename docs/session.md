@@ -1,7 +1,12 @@
-# Local desktop ownership
+# How the host manages a session
 
-`ssh-wayremote-host start -- PROGRAM ARG...` starts a detached desktop or
-reports the existing owner. Without an explicit program, the initial app is
+These commands run directly on the Linux host. To control a session from
+your computer over SSH, see [Commands and controls](using.md).
+
+## Starting and stopping the desktop
+
+`plan-b-remote-host start -- PROGRAM ARG...` starts a detached desktop or
+reports the running desktop. Without an explicit program, the initial app is
 `foot`. No arguments, or `connect [-- PROGRAM ARG...]`, atomically starts if
 absent and attaches. `attach` requires a running desktop. `status` reports
 `absent`, `starting`, `detached`, `attached`, or `stopping`. `exec -- PROGRAM
@@ -20,7 +25,7 @@ matching generation's clean cleanup record. Forced owner death during a
 pending shutdown returns interrupted (8), rather than treating lock loss as
 proof of clean shutdown.
 
-On Linux the canonical per-account directory is `/tmp/ssh-wayremote-UID`, mode
+On Linux the canonical per-account directory is `/tmp/plan-b-remote-UID`, mode
 0700. It is the same directory whether `XDG_RUNTIME_DIR` is present or absent,
 so changing login environments cannot create independent desktops. A supplied
 runtime directory must itself be safe. All path components are opened without
@@ -31,7 +36,7 @@ administrator-provided environment. The application does not change policy.
 
 `owner.lock` is a private regular file whose inode is retained across owner
 lifetimes. Only its exclusive advisory lock holder can remove stale control
-and Wayland endpoints. `control` and `wayremote-0` are distinct Unix sockets.
+and Wayland endpoints. `control` and `plan-b-remote-0` are distinct Unix sockets.
 The lock is never removed during ordinary cleanup. Unsafe files, links,
 permissions, owners and oversized paths cause an error. Peer credentials must
 match the login UID. A stale PID file is never used for authority.
@@ -64,7 +69,7 @@ Each accepted, same-UID local Unix connection receives one ASCII discovery
 line, at most 159 bytes including newline:
 
 ```
-WAYREMOTE/1 STATE instance=32_LOWERCASE_HEX_DIGITS pid=DECIMAL_PID\n
+PLAN-B-REMOTE/1 STATE instance=32_LOWERCASE_HEX_DIGITS pid=DECIMAL_PID\n
 ```
 
 Starting owners use `instance=pending`. Reading this greeting and closing is
@@ -119,7 +124,7 @@ the desktop. The event loop never waits for a peer or a child exec result.
 The local relay negotiates the lease and emits a bounded readiness line:
 
 ```
-WAYREMOTE/1 attached instance=32_HEX_DIGITS lease=32_HEX_DIGITS\n
+PLAN-B-REMOTE/1 attached instance=32_HEX_DIGITS lease=32_HEX_DIGITS\n
 ```
 
 After readiness it forwards only the clean [SIXEL+ stream](wire.md) to stdout,

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Run named checks with bounded subprocess lifetimes and retained build logs."""
 import argparse
 import json
@@ -52,7 +54,7 @@ def deps():
         return result
     (ROOT / 'build/last-deps.txt').write_text(str(build) + '\n')
     return bounded([sys.executable, ROOT / 'tests/deps.py'],
-                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
+                   dict(os.environ, PLAN_B_REMOTE_TEST_BUILD=str(build)), 120)
 
 
 def build_host(build, log_name):
@@ -74,7 +76,7 @@ def static(build=None):
     if result:
         return result
     return bounded([sys.executable, ROOT / 'tests/static.py'],
-                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
+                   dict(os.environ, PLAN_B_REMOTE_TEST_BUILD=str(build)), 120)
 
 
 def all_checks():
@@ -119,7 +121,7 @@ def scene(build=None):
     if result:
         return result
     return bounded([sys.executable, ROOT / 'tests/scene.py'],
-                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
+                   dict(os.environ, PLAN_B_REMOTE_TEST_BUILD=str(build)), 120)
 
 
 def windows(build=None):
@@ -129,7 +131,7 @@ def windows(build=None):
     if result:
         return result
     return bounded([sys.executable, ROOT / 'tests/windows.py'],
-                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
+                   dict(os.environ, PLAN_B_REMOTE_TEST_BUILD=str(build)), 120)
 
 
 def main():
@@ -169,8 +171,8 @@ def owner(build=None, group='owner'):
                     '--ro-bind', '/', '/', '--bind', str(build), str(build),
                     '--tmpfs', '/tmp', '--dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc',
                     '--', sys.executable, ROOT / ('tests/' + group + '.py')],
-                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build),
-                        SSH_WAYREMOTE_TEST_PARENT_PID_NS=os.readlink('/proc/self/ns/pid')), 120)
+                   dict(os.environ, PLAN_B_REMOTE_TEST_BUILD=str(build),
+                        PLAN_B_REMOTE_TEST_PARENT_PID_NS=os.readlink('/proc/self/ns/pid')), 120)
 
 
 def relay(build=None):
@@ -218,7 +220,7 @@ def payload(build=None):
         print('FAIL payload build; full log: build/payload-build.log', file=sys.stderr)
         return result
     return bounded([sys.executable, ROOT / 'tests/payload.py'],
-                   dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 180)
+                   dict(os.environ, PLAN_B_REMOTE_TEST_BUILD=str(build)), 180)
 
 
 def ssh_checks(build=None):
@@ -241,8 +243,8 @@ def ssh_checks(build=None):
                     '--dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc',
                     '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin:/usr/sbin',
                     '--setenv', 'LANG', 'C.UTF-8', '--setenv', 'HOME', '/tmp/local',
-                    '--setenv', 'SSH_WAYREMOTE_TEST_BUILD', str(build),
-                    '--setenv', 'SSH_WAYREMOTE_TEST_PARENT_PID_NS', os.readlink('/proc/self/ns/pid'),
+                    '--setenv', 'PLAN_B_REMOTE_TEST_BUILD', str(build),
+                    '--setenv', 'PLAN_B_REMOTE_TEST_PARENT_PID_NS', os.readlink('/proc/self/ns/pid'),
                     '--', sys.executable, ROOT / 'tests/ssh.py'], os.environ.copy(), 240)
 
 
@@ -297,8 +299,8 @@ def reconnect(build=None, group='reconnect'):
                     '--dev', '/dev', '--tmpfs', '/dev/shm', '--proc', '/proc',
                     '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin:/usr/sbin',
                     '--setenv', 'LANG', 'C.UTF-8', '--setenv', 'HOME', '/tmp/local',
-                    '--setenv', 'SSH_WAYREMOTE_TEST_BUILD', str(build),
-                    '--setenv', 'SSH_WAYREMOTE_TEST_PARENT_PID_NS', os.readlink('/proc/self/ns/pid'),
+                    '--setenv', 'PLAN_B_REMOTE_TEST_BUILD', str(build),
+                    '--setenv', 'PLAN_B_REMOTE_TEST_PARENT_PID_NS', os.readlink('/proc/self/ns/pid'),
                     '--', sys.executable, ROOT / ('tests/' + group + '.py')], os.environ.copy(), 600)
 
 
@@ -310,7 +312,7 @@ def capture(build=None):
         result = bounded([build / 'host/capture-unit'], os.environ.copy(), 10)
     if not result:
         result = bounded([sys.executable, ROOT / 'tests/capture.py'],
-                         dict(os.environ, SSH_WAYREMOTE_TEST_BUILD=str(build)), 120)
+                         dict(os.environ, PLAN_B_REMOTE_TEST_BUILD=str(build)), 120)
     return result
 
 

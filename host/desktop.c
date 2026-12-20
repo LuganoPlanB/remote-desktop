@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Scene/listener structure adapted from wlroots 0.20.3 tinywl (CC0).
  * Source: commit 4748d7d6088bf598e8f0858f128b9d2c99f3f6e0, tinywl/tinywl.c. */
 #define _XOPEN_SOURCE 700
@@ -721,7 +723,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
     if (!desktop->ready && desktop_snapshot(desktop) && !desktop->failed && !desktop->initial_pending) {
         desktop->ready = true;
         if (desktop->hooks) desktop->hooks->ready(desktop->hooks->data, desktop->startup_status);
-        printf("READY wayland=wayremote-0 size=1280x720 scale=1 outputs=1 pid=%ld\n", (long)getpid());
+        printf("READY wayland=plan-b-remote-0 size=1280x720 scale=1 outputs=1 pid=%ld\n", (long)getpid());
     }
 }
 static void output_destroy(struct wl_listener *listener, void *data) {
@@ -907,12 +909,12 @@ static char *xwayland_executable(void) {
 /* Read on desktop creation, including an SSH-deployed owner. Environment wins
  * over the per-account setting; attaching never changes an existing desktop. */
 static int xwayland_enabled(void) {
-    const char *value = getenv("SSH_WAYREMOTE_XWAYLAND");
+    const char *value = getenv("PLAN_B_REMOTE_XWAYLAND");
     if (value) return !strcmp(value, "0") ? 0 : !strcmp(value, "1") ? 1 : -1;
     const char *home = getenv("HOME");
     if (!home || home[0] != '/') return 1;
     char path[4096];
-    int n = snprintf(path, sizeof(path), "%s/.config/ssh-wayremote/xwayland", home);
+    int n = snprintf(path, sizeof(path), "%s/.config/plan-b-remote/xwayland", home);
     if (n < 0 || n >= (int)sizeof(path)) return -1;
     FILE *file = fopen(path, "re");
     if (!file) return errno == ENOENT ? 1 : -1;
@@ -932,7 +934,7 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     bool inject_failure = false;
     int enable_xwayland = xwayland_enabled();
     if (enable_xwayland < 0) {
-        fprintf(stderr, "Xwayland setting must be 0 or 1 (SSH_WAYREMOTE_XWAYLAND or ~/.config/ssh-wayremote/xwayland)\n"); return 2;
+        fprintf(stderr, "Xwayland setting must be 0 or 1 (PLAN_B_REMOTE_XWAYLAND or ~/.config/plan-b-remote/xwayland)\n"); return 2;
     }
     bool inherited_control = false;
     for (int i = 0; i < argc; i++) {
@@ -957,7 +959,7 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     const char *runtime = getenv("XDG_RUNTIME_DIR");
     struct stat runtime_stat;
-    if (!runtime || runtime[0] != '/' || strlen(runtime) + sizeof("/wayremote-0") > 108 ||
+    if (!runtime || runtime[0] != '/' || strlen(runtime) + sizeof("/plan-b-remote-0") > 108 ||
             lstat(runtime, &runtime_stat) != 0 || !S_ISDIR(runtime_stat.st_mode) ||
             runtime_stat.st_uid != getuid() || (runtime_stat.st_mode & 0077)) {
         fprintf(stderr, "desktop requires a private owner-only XDG_RUNTIME_DIR and short socket path\n");
@@ -994,8 +996,8 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     if (!desktop.scene_layout || !desktop.seat || !compositor ||
             !wlr_subcompositor_create(desktop.display) ||
             !wlr_data_device_manager_create(desktop.display)) goto cleanup;
-    static const struct wlr_keyboard_impl keyboard_impl = {.name = "wayremote"};
-    wlr_keyboard_init(&desktop.keyboard, &keyboard_impl, "wayremote");
+    static const struct wlr_keyboard_impl keyboard_impl = {.name = "plan-b-remote"};
+    wlr_keyboard_init(&desktop.keyboard, &keyboard_impl, "plan-b-remote");
     desktop.keyboard_ready = true;
     struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_DEFAULT_INCLUDES | XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
     struct xkb_keymap *keymap = context ? xkb_keymap_new_from_string(context, default_keymap,
@@ -1050,7 +1052,7 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
     /* Foreground diagnostic unplug, distinct from graceful process shutdown. */
     desktop.unplug = wl_event_loop_add_signal(loop, SIGUSR1, unplug_signal, &desktop);
     if (!desktop.sigint || !desktop.sigterm || !desktop.unplug ||
-            wl_display_add_socket(desktop.display, "wayremote-0") != 0 || inject_failure ||
+            wl_display_add_socket(desktop.display, "plan-b-remote-0") != 0 || inject_failure ||
             !wlr_headless_add_output(desktop.backend, WIDTH, HEIGHT) ||
             !wlr_backend_start(desktop.backend) || desktop.failed) goto cleanup;
     if (startup) {

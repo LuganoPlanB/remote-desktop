@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Real high-entropy repaint pressure, bounded ACKs and lease/worker isolation."""
 import array
 import fcntl
@@ -46,7 +48,7 @@ class Pacing(unittest.TestCase):
 
     def setUp(self):
         owner.Owner.setUp(self)
-        self.env['SSH_WAYREMOTE_TESTING']='1'
+        self.env['PLAN_B_REMOTE_TESTING']='1'
         self.evidence=BUILD/'pacing-evidence'/self._testMethodName;self.evidence.mkdir(parents=True,exist_ok=True)
         self.observed=[];self.serial=0
 

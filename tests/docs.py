@@ -1,9 +1,14 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Check operator examples with the release CLI and an empty loopback account."""
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import runpy
+import struct
+import zlib
 import shlex
 import shutil
 import subprocess
@@ -30,10 +35,10 @@ class Docs(unittest.TestCase):
             (EVIDENCE/(flag[2:]+'.txt')).write_bytes(r.stdout+r.stderr)
         info=json.loads(ssh.run(ssh.CLIENT,'--payload-info').stdout)
         self.assertEqual(info['sha256'],hashlib.sha256(ssh.HOST.read_bytes()).hexdigest())
-        for file in ('README.md','docs/operator.md','docs/viewer.md','BUILD.md'):
+        for file in ['README.md', 'BUILD.md', *sorted((ROOT/'docs').glob('*.md'))]:
             data=(ROOT/file).read_text()
             for label,target in re.findall(r'\[([^]]+)\]\(([^)]+)\)',data):
-                if '://' not in target:self.assertTrue((ROOT/file).parent.joinpath(target).exists(),(file,target))
+                if '://' not in target:self.assertTrue((ROOT/file).parent.joinpath(target.split('#')[0]).exists(),(file,target))
         self.assertIn('echo half',(ROOT/'README.md').read_text())
         self.assertIn('ControlMaster no', (ROOT/'tests/reconnect.py').read_text())
         # Exercise every published CLI example through the actual argument
@@ -42,13 +47,14 @@ class Docs(unittest.TestCase):
         examples=[]
         with tempfile.TemporaryDirectory(prefix='docs-cli-') as name:
             stub=Path(name)/'relay'
-            stub.write_text('#!/usr/bin/python3\nimport sys\nif sys.argv[1] in ("attach","connect"):sys.exit(3)\nprint("WAYREMOTE/1 absent")\n')
+            stub.write_text('#!/usr/bin/python3\nimport sys\nif sys.argv[1] in ("attach","connect"):sys.exit(3)\nprint("PLAN-B-REMOTE/1 absent")\n')
             stub.chmod(0o700)
-            for file in ('README.md','docs/operator.md'):
+            for file in ('README.md', 'docs/operator.md', 'docs/getting-started.md',
+                         'docs/troubleshooting.md', 'docs/using.md', 'docs/delivery.md'):
                 for block in re.findall(r'```sh\n(.*?)```',(ROOT/file).read_text(),re.S):
                     for line in block.splitlines():
                         args=shlex.split(line,comments=True)
-                        if not args or args[0]!='ssh-wayremote':continue
+                        if not args or args[0]!='plan-b-remote':continue
                         if args[1:] in (['--help'],['--version'],['--payload-info']):
                             result=ssh.run(ssh.CLIENT,*args[1:])
                         else:
@@ -105,13 +111,32 @@ class Docs(unittest.TestCase):
                 offset=(ypos*1280+xpos)*3
                 return x.image(1280,720)[offset:offset+3].hex()
 
+            # Show only this synthetic account's displays and a short key guide.
+            # Wait for the colored shell prompt before capturing the frame.
+            (f.home/'demo').write_text(r"""
+cd
+printf '\033[2J\033[H\033]0;plan-b-remote\007'
+printf '\n   \033[1;36mplan-b-remote\033[0m\n\n'
+printf '   Wayland     %s\n   X11         %s\n\n' "$WAYLAND_DISPLAY" "$DISPLAY"
+printf '   \033[1mWindows\033[0m\n\n'
+printf '   Alt + F1           Switch windows\n   Alt + Space        Open the window menu\n\n'
+printf '   Alt + left drag    Move a window\n   Alt + right drag   Resize a window\n\n'
+printf '   \033[1mSession\033[0m\n\n'
+printf '   Ctrl + Shift + D   Detach and leave apps running\n'
+printf '   Ctrl + Shift + Q   Stop the remote desktop\n\n'
+PS1=$(printf '   \033[38;2;51;209;204mremote\033[0m $ ')
+""")
+            (f.home/'bin/xeyes').write_text('#!/bin/sh\nexec /usr/bin/xeyes -geometry 280x160+920+320\n')
+            (f.home/'bin/xeyes').chmod(0o700)
+            f.type('. /tmp/remote/demo\n')
+            f.wait(lambda: bytes.fromhex('33d1cc') in x.image(1280,720))
             f.image('terminal',1280,720)
             self.assertEqual(pixel(180,60),'ffffff')
-            x.motion(260,61);x.button(3,1);x.button(3,0)
-            f.wait(lambda:pixel(330,64)=='172232')
+            x.motion(610,61);x.button(3,1);x.button(3,0)
+            f.wait(lambda:pixel(680,64)=='172232')
             f.image('menu',1280,720)
             x.key(0xff1b,1);x.key(0xff1b,0)
-            f.wait(lambda:pixel(330,64)=='ffffff')
+            f.wait(lambda:pixel(680,64)=='ffffff')
             # foot initiates xdg_toplevel.move on the titlebar subsurface
             # after motion. Keep the button held through the request.
             x.motion(260,61);x.button(1,1);x.motion(270,65)
@@ -128,8 +153,12 @@ class Docs(unittest.TestCase):
             f.image('resized',1280,720)
             # Real SSH, a fresh home, the bundled Foot shell and no system Xwayland.
             self.assertIn('XWAYLAND embedded version=', (f.path/'owner.log').read_text())
-            f.type('/usr/bin/xeyes\n')
+            f.type('xeyes\n')
             f.wait(lambda: 'FOCUS title=xeyes' in (f.path/'owner.log').read_text())
+            # Wait for the white of an eye in the X11 window, beyond Foot.
+            f.wait(lambda: pixel(1150,400)=='ffffff')
+            f.image('x11',1280,720)
+            self.check_screenshots(f.evidence)
             (f.evidence/'first.log').write_bytes((f.path/'owner.log').read_bytes())
             viewer.Viewer.shortcut(f,'D');f.finish(p);f.logout()
             self.assertEqual(f.cli('stop','fixture').returncode,0)
@@ -146,6 +175,31 @@ class Docs(unittest.TestCase):
             self.assertIn(b'cached foot verification failed',result.stderr)
             f.status('absent')
         finally:f.tearDown()
+
+    def check_screenshots(self, source):
+        exporter = runpy.run_path(str(ROOT/'tools/screenshots.py'))
+        with tempfile.TemporaryDirectory() as name:
+            output = Path(name)
+            exporter['export'](source, output, ssh.VERSION)
+            expected = {'plan-b-remote-' + scene + '.png' for scene in ('terminal', 'menu', 'x11')}
+            self.assertEqual({p.name for p in output.iterdir()}, expected | {'screenshots.json'})
+            manifest = json.loads((output/'screenshots.json').read_text())
+            self.assertEqual(manifest['version'], ssh.VERSION)
+            self.assertEqual({item['file'] for item in manifest['images']}, expected)
+            for item in manifest['images']:
+                self.assertTrue(item['alt'])
+                data = (output/item['file']).read_bytes()
+                self.assertEqual(hashlib.sha256(data).hexdigest(), item['sha256'])
+                self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+                self.assertEqual(struct.unpack_from('>2I', data, 16), (1280, 720))
+                # Decode the single, unfiltered RGB data chunk and compare every pixel.
+                self.assertEqual(data[37:41], b'IDAT')
+                pixels = zlib.decompress(data[41:41+struct.unpack_from('>I', data, 33)[0]])
+                frame = source/(Path(item['file']).stem.split('-')[-1] + '.ppm')
+                rows = frame.read_bytes().split(b'\n', 3)[-1]
+                self.assertEqual(pixels, b''.join(b'\0'+rows[i:i+3840] for i in range(0,len(rows),3840)))
+            with self.assertRaises(ValueError):
+                exporter['png'](b'P6\n1280 720\n255\ntruncated')
 
     def test_readme_empty_home_default_connect_resume_exec_and_stop(self):
         f=reconnect.Reconnect('runTest');f._testMethodName='docs_empty_home'

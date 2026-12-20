@@ -1,3 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 set -Eeuo pipefail
 exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/native-build.py" "$@"

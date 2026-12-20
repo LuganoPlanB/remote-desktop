@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "session.h"
 #include "desktop.h"
@@ -405,7 +407,7 @@ static int accept_peer(int fd, uint32_t mask, void *data) {
         wl_list_insert(&session->peers, &peer->link); session->count++;
         const char *states[] = {"invalid", "starting", "detached", "attached", "stopping"};
         char text[160], instance[33]; wr_hex(instance, session->instance);
-        int length = snprintf(text, sizeof(text), "WAYREMOTE/1 %s instance=%s pid=%ld\n",
+        int length = snprintf(text, sizeof(text), "PLAN-B-REMOTE/1 %s instance=%s pid=%ld\n",
             states[state(session)], *session->ready ? instance : "pending", (long)getpid());
         if (!queue(peer, text, (size_t)length)) drop(peer);
     }
@@ -431,7 +433,7 @@ struct session *session_open(struct wl_display *display, struct desktop *desktop
     struct session *session = calloc(1, sizeof(*session));
     if (!session) return NULL;
     session->notification=-1;
-    session->testing=getenv("SSH_WAYREMOTE_TESTING") && !strcmp(getenv("SSH_WAYREMOTE_TESTING"),"1");
+    session->testing=getenv("PLAN_B_REMOTE_TESTING") && !strcmp(getenv("PLAN_B_REMOTE_TESTING"),"1");
     atomic_init(&session->hold,false);atomic_init(&session->waiting,false);
     session->display = display; session->desktop = desktop; session->ready = ready;
     wl_list_init(&session->peers);

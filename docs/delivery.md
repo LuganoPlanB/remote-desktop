@@ -1,4 +1,9 @@
-# Embedded host inventory
+# Deploying the host
+
+For a first connection, see [Get started](getting-started.md). This guide covers
+what the client uploads, how to verify it and when to use a standalone host.
+
+## Inspect the embedded host
 
 `python3 tools/build-client --offline --host-build-dir BUILD` rebuilds and tests the
 static host, then embeds that exact binary as zlib data in the SDL client.
@@ -6,7 +11,7 @@ CMake checks host content on each build, so a changed host regenerates the
 payload before linking even if timestamps are preserved or an older host is
 selected. Missing or dynamic host binaries fail the build.
 
-`ssh-wayremote --payload-info` prints OS, CPU, protocol, version, original and
+`plan-b-remote --payload-info` prints OS, CPU, protocol, version, original and
 compressed sizes, SHA-256 digests for the host, terminal archive and embedded
 Xwayland, and host dependency versions as JSON without opening
 a window. `--extract-host NEW_PATH [OS CPU]` verifies decompression, size, SHA-256
@@ -20,7 +25,7 @@ client still uses its native system libraries. `build/client/viewer/delivery/`
 contains the matching inventory, client digest, complete project source archive,
 source file digests, pinned dependency download URLs/hashes and build inputs,
 and third-party notices. Distribute this directory alongside the client to
-preserve the client GPL-3.0-or-later corresponding source and component notices.
+keep the GPLv3+ source and third-party notices with the binaries.
 Dependency sources can be reconstructed from the pinned source manifest with
 `tools/build-host`; its offline mode requires a populated source cache.
 
@@ -34,15 +39,15 @@ The `arm_hf`, `arm_64` and `riscv_64` files are for manual deployment.
 Linux, Windows and macOS clients automatically deploy to Linux x86-64 hosts.
 
 After checking the release checksum, install the matching file on the target
-as `ssh-wayremote-host` on your PATH with mode 0755. Run these commands on
+as `plan-b-remote-host` on your PATH with mode 0755. Run these commands on
 that machine to test rendering, start an installed Wayland application in
 a detached desktop, inspect the session and stop it.
 
 ```sh
-ssh-wayremote-host --self-test
-ssh-wayremote-host start -- foot
-ssh-wayremote-host status
-ssh-wayremote-host stop
+plan-b-remote-host --self-test
+plan-b-remote-host start -- foot
+plan-b-remote-host status
+plan-b-remote-host stop
 ```
 
 The host needs writable shared memory in `/dev/shm` and access to its own
@@ -57,16 +62,16 @@ inspect ELF metadata independently, run the relocated static self-test, and
 exercise corrupted data, stale regeneration, unsupported targets and missing
 payload inputs.
 
-# Connect over OpenSSH
+## Connect over OpenSSH
 
-Run `ssh-wayremote user@host`, or place a verb before the destination:
+Run `plan-b-remote user@host`, or place a verb before the destination:
 
 ```sh
-ssh-wayremote start user@host -- foot
-ssh-wayremote attach user@host
-ssh-wayremote exec user@host -- foot
-ssh-wayremote status user@host
-ssh-wayremote stop user@host
+plan-b-remote start user@host -- foot
+plan-b-remote attach user@host
+plan-b-remote exec user@host -- foot
+plan-b-remote status user@host
+plan-b-remote stop user@host
 ```
 
 OpenSSH handles the destination, authentication, agent, normal host verification
@@ -81,9 +86,9 @@ their runtime dependencies must already be installed on the host.
 Use a UTF-8 login locale for terminal applications.
 
 The client probes the platform before transmitting any payload bytes. A fixed
-bootstrap receives `SWRPAYLOAD/1 SHA256 SIZE`, reuses an exact verified executable,
+bootstrap receives `PBRPAYLOAD/1 SHA256 SIZE`, reuses an exact verified executable,
 or requests the raw verified embedded host. New files are staged with private
-permissions under `~/.local/lib/ssh-wayremote/.upload.*`, checked for exact size
+permissions under `~/.local/lib/plan-b-remote/.upload.*`, checked for exact size
 and SHA-256, tested for executability, then renamed to
 `host-VERSION-SHA256`. The final installation directory must have mode 0700 and
 the files mode 0700. Symlinked installation directories are refused. Concurrent
@@ -92,7 +97,7 @@ executable is overwritten. Failed and interrupted transfers remove their own
 temporary files; a hard-killed remote bootstrap can leave an inert temporary
 file which may be removed manually when no staging command is running.
 
-Verbs and application argv then use `SWRARGS/1 VERB COUNT`, followed by one
+Verbs and application argv then use `PBRARGS/1 VERB COUNT`, followed by one
 `BYTE_LENGTH BASE64` line per argument. The protocol is bounded to 64 arguments
 and the host command size limit. Empty arguments, literal metacharacters and
 embedded or trailing newlines survive without interpolation into shell text.
@@ -102,9 +107,9 @@ matching client to attach or stop it. A damaged cached executable fails closed
 and requires explicit repair. There is no automatic desktop restart or takeover.
 
 For a new default desktop or a bare `-- foot`, the bootstrap checks the remote
-PATH first. When foot is absent it requests `SWRBOOT/1 foot`. The client sends
-`SWRFOOT/1 SHA256 SIZE MANIFEST_SHA256` and only sends the archive if requested
-with `SWRBOOT/1 foot-upload`. The bootstrap verifies size and SHA-256 before
+PATH first. When foot is absent it requests `PBRBOOT/1 foot`. The client sends
+`PBRFOOT/1 SHA256 SIZE MANIFEST_SHA256` and only sends the archive if requested
+with `PBRBOOT/1 foot-upload`. The bootstrap verifies size and SHA-256 before
 extracting into a private staging directory. It verifies the manifest digest
 and all listed files before publishing `foot-SHA256` and on reuse. A failed
 verification stops the launch. The package includes a static Linux x86-64 foot,

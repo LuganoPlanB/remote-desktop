@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Extract pinned Debian amd64 foot into a private build tree (never install)."""
 import argparse
 import hashlib

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Reuse the project's original input fixture and add an autonomous counter. */
 #define main windows_fixture_main
 #include "windows-client.c"

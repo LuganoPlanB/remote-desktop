@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Bounded local process/socket ownership tests; run in a private /tmp mount."""
 import ctypes
 import fcntl
@@ -13,14 +15,14 @@ import time
 import unittest
 
 # Never operate on a real account runtime when invoked outside tools/check.
-parent_namespace = os.environ.get('SSH_WAYREMOTE_TEST_PARENT_PID_NS')
+parent_namespace = os.environ.get('PLAN_B_REMOTE_TEST_PARENT_PID_NS')
 if not parent_namespace or os.readlink('/proc/self/ns/pid') == parent_namespace or not any(
         line.split()[4] == '/tmp' and ' - tmpfs ' in line
         for line in Path('/proc/self/mountinfo').read_text().splitlines()):
     raise SystemExit('owner checks require tools/check owner private PID namespace and /tmp mount')
 
-BUILD = Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
-BINARY = BUILD / 'host/ssh-wayremote-host'
+BUILD = Path(os.environ['PLAN_B_REMOTE_TEST_BUILD'])
+BINARY = BUILD / 'host/plan-b-remote-host'
 CLIENT = BUILD / 'host/windows-client'
 # Adopt detached grandchildren, so cleanup observes exit and reaps each owner.
 assert ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
@@ -30,7 +32,7 @@ class Owner(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix='owner-', dir='/tmp'))
         self.env = dict(os.environ, XDG_RUNTIME_DIR=str(self.root))
-        self.path = Path(f'/tmp/ssh-wayremote-{os.getuid()}')
+        self.path = Path(f'/tmp/plan-b-remote-{os.getuid()}')
         self.pids = set()
         self.launchers = []
 
@@ -104,7 +106,7 @@ class Owner(unittest.TestCase):
         self.assertEqual(os.waitpid(pid, 0)[1], 0)
         self.pids.remove(pid)
         self.assertFalse((self.path / 'control').exists())
-        self.assertFalse((self.path / 'wayremote-0').exists())
+        self.assertFalse((self.path / 'plan-b-remote-0').exists())
 
     def launch_paused(self):
         # A diagnostic timer withholds the offer while dispatch stays live.
@@ -115,7 +117,7 @@ class Owner(unittest.TestCase):
         self.wait(lambda: bool(self.children(process.pid)))
         pid = self.children(process.pid)[0]
         self.pids.add(pid)
-        self.wait(lambda: (self.path / 'wayremote-0').exists())
+        self.wait(lambda: (self.path / 'plan-b-remote-0').exists())
         return process, pid
 
     def test_racing_creation_has_one_owner_socket_app_and_generation(self):
@@ -271,7 +273,7 @@ class Owner(unittest.TestCase):
 
     def test_stale_socket_with_twelve_simultaneous_starts(self):
         # An explicit opt-out must keep even the creating launcher quiet.
-        self.env['SSH_WAYREMOTE_XWAYLAND'] = '0'
+        self.env['PLAN_B_REMOTE_XWAYLAND'] = '0'
         self.path.mkdir(mode=0o700)
         for _ in range(8):
             stale = socket.socket(socket.AF_UNIX); stale.bind(str(self.path / 'control')); stale.close()
@@ -293,7 +295,7 @@ class Owner(unittest.TestCase):
         self.assertNotEqual(self.run_host('start', '--', '/missing-executable').returncode, 0)
         self.assertIn('absent', self.run_host('status').stdout)
         self.assertFalse((self.path / 'control').exists())
-        self.assertFalse((self.path / 'wayremote-0').exists())
+        self.assertFalse((self.path / 'plan-b-remote-0').exists())
         pid, _ = self.start(); self.end(pid)
 
     def test_dying_launcher_aborts_unpublished_owner(self):

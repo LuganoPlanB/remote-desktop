@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Native integration fixture; not included in the static host. */
 #define _POSIX_C_SOURCE 200809L
 #include <X11/Xlib.h>

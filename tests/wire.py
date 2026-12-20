@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Byte-level profile guards, pinned VT oracle, and actual lease sender streams."""
 import base64
 import hashlib
