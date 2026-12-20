@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "relay.h"
 #include "owner.h"
@@ -40,7 +42,7 @@ int relay_greeting(int fd, char line[160], long long deadline) {
         if (line[i] == '\n') {
             line[i + 1] = 0;
             char state[16], instance[33], pid_text[24]; int consumed = 0;
-            if (sscanf(line, "WAYREMOTE/1 %15s instance=%32s pid=%23s\n%n", state, instance, pid_text, &consumed) != 3 ||
+            if (sscanf(line, "PLAN-B-REMOTE/1 %15s instance=%32s pid=%23s\n%n", state, instance, pid_text, &consumed) != 3 ||
                     consumed != (int)i + 1 || (strcmp(state, "starting") && strcmp(state, "detached") && strcmp(state, "attached") && strcmp(state, "stopping"))) return WR_PROTOCOL;
             for (const char *p = pid_text; *p; p++) if (*p < '0' || *p > '9') return WR_PROTOCOL;
             errno = 0; char *end; long pid = strtol(pid_text, &end, 10);
@@ -61,7 +63,7 @@ static int connect_peer(unsigned char instance[16], bool allow_stopping) {
      * STOP may wait for lock-release proof; unsafe discovery never gets here. */
     if (allow_stopping && error == WR_ERROR) error = WR_TIMEOUT;
     if (!error) {
-        if (sscanf(line, "WAYREMOTE/1 %15s instance=%32s", state, hex) != 2) error = WR_PROTOCOL;
+        if (sscanf(line, "PLAN-B-REMOTE/1 %15s instance=%32s", state, hex) != 2) error = WR_PROTOCOL;
         else if (!strcmp(state, "starting")) error = WR_BUSY;
         else if (!strcmp(state, "stopping") && !allow_stopping) error = WR_BUSY;
         else if (!wr_unhex(instance, hex)) error = WR_PROTOCOL;
@@ -173,7 +175,7 @@ static int proxy(int fd, const unsigned char instance[16], const unsigned char l
                 if (code) return code<=WR_INTERRUPTED?(int)code:WR_PROTOCOL;
                 if (type==(WR_REPLY|WR_QUIT)) {
                     int stopped=owner_wait_stopped(instance);
-                    const char *confirm=getenv("SSH_WAYREMOTE_CONFIRM_EXIT");
+                    const char *confirm=getenv("PLAN_B_REMOTE_CONFIRM_EXIT");
                     return !stopped && confirm && !strcmp(confirm,"1")?WR_STOP_CONFIRMED_EXIT:stopped;
                 }
                 if (type==(WR_REPLY|WR_DETACH) && detach_requested)
@@ -256,7 +258,7 @@ int relay_main(int argc, char **argv) {
     sigemptyset(&action.sa_mask); sigaction(SIGINT, &action, &previous);
     action.sa_handler = SIG_IGN; sigaction(SIGPIPE, &action, &old_pipe); interrupted = 0;
     char generation[33], token[33], line[200]; wr_hex(generation, instance); wr_hex(token, lease);
-    int size = snprintf(line, sizeof(line), "WAYREMOTE/1 attached instance=%s lease=%s\n", generation, token);
+    int size = snprintf(line, sizeof(line), "PLAN-B-REMOTE/1 attached instance=%s lease=%s\n", generation, token);
     error = transfer(1, line, (size_t)size, true, false, now_ms() + 1000);
     if (!error) error = proxy(fd, instance, lease);
     close(fd); fcntl(0, F_SETFL, input_flags); fcntl(1, F_SETFL, output_flags);

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "transport.h"
 #include "ssh.h"
@@ -59,7 +60,7 @@ static pid_t launch(const char *relay,char **args,int pipes[2]) {
         transport_child(parent);
         /* Terminal signals belong to the client until its explicit quit is sent. */
         shield_transport();
-        setenv("SSH_WAYREMOTE_CONFIRM_EXIT","1",1);
+        setenv("PLAN_B_REMOTE_CONFIRM_EXIT","1",1);
         if (dup2(up[0],0)<0 || dup2(down[1],1)<0) _exit(1);
         close(up[0]);close(up[1]);close(down[0]);close(down[1]);
         execvp(relay,args);perror("relay exec");_exit(1);
@@ -115,7 +116,7 @@ int run_command(const char *relay, const char *config, const char *target,
         char executable[4096];
         uint32_t capacity=sizeof(executable);
         if (_NSGetExecutablePath(executable,&capacity) || !realpath(executable,resolved)) {
-            fprintf(stderr,"cannot locate the running ssh-wayremote executable\n");
+            fprintf(stderr,"cannot locate the running plan-b-remote executable\n");
             free(args);return WR_ERROR;
         }
         relay=resolved;

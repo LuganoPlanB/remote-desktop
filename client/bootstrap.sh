@@ -1,26 +1,27 @@
 #!/bin/sh
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
 # SPDX-License-Identifier: GPL-3.0-or-later
 # All variable data arrives on stdin; this script is constant SSH command text.
 set -eu
 saved_locale=${LC_ALL-}; locale_set=${LC_ALL+x}
 LC_ALL=C; export LC_ALL
 fail() { printf '%s\n' "$*" >&2; exit 6; }
-printf 'SWRBOOT/1 %s %s\n' "$(uname -s)" "$(uname -m)"
+printf 'PBRBOOT/1 %s %s\n' "$(uname -s)" "$(uname -m)"
 IFS=' ' read -r magic digest size || exit 1
-[ "$magic" = SWRPAYLOAD/1 ] || fail 'invalid payload envelope'
+[ "$magic" = PBRPAYLOAD/1 ] || fail 'invalid payload envelope'
 [ "${#digest}" = 64 ] || fail 'invalid digest'
 case "$digest" in *[!0-9a-f]*) fail 'invalid digest';; esac
 case "$size" in ''|*[!0-9]*) fail 'invalid size';; esac
 if [ "$size" -lt 64 ] || [ "$size" -gt 134217728 ]; then fail 'invalid size'; fi
 umask 077
 uid=$(id -u)
-for path in "$HOME/.local" "$HOME/.local/lib" "$HOME/.local/lib/ssh-wayremote"; do
+for path in "$HOME/.local" "$HOME/.local/lib" "$HOME/.local/lib/plan-b-remote"; do
     [ ! -L "$path" ] || fail 'unsafe installation symlink'
     if [ ! -e "$path" ]; then mkdir "$path" 2>/dev/null || [ -d "$path" ] || exit 1; fi
     if [ ! -d "$path" ] || [ "$(stat -c %u "$path")" != "$uid" ]; then fail 'unsafe installation owner'; fi
     case "$(stat -c %a "$path")" in 700|750|755) ;; *) fail 'unsafe installation permissions';; esac
 done
-dir=$HOME/.local/lib/ssh-wayremote
+dir=$HOME/.local/lib/plan-b-remote
 [ "$(stat -c %a "$dir")" = 700 ] || fail 'installation directory must be private'
 [ ! -L "$dir/deploy.lock" ] || fail 'unsafe deployment lock'
 exec 9>"$dir/deploy.lock"
@@ -43,10 +44,10 @@ verify() {
 }
 if [ -e "$exe" ] || [ -L "$exe" ]; then
     if ! verify "$exe" || [ "$(stat -c %u:%a "$exe")" != "$uid:700" ]; then fail 'cached host verification failed; preserve live desktop and repair cache explicitly'; fi
-    printf 'SWRBOOT/1 cached\n'
+    printf 'PBRBOOT/1 cached\n'
 else
     tmp=$(mktemp "$dir/.upload.XXXXXXXXXX")
-    printf 'SWRBOOT/1 upload\n'
+    printf 'PBRBOOT/1 upload\n'
     timeout 25 dd bs=65536 count="$size" iflag=count_bytes,fullblock of="$tmp" status=none || fail 'upload interrupted'
     verify "$tmp" || fail 'uploaded host verification failed'
     chmod 700 "$tmp"
@@ -55,9 +56,9 @@ else
     rm -f -- "$tmp"; tmp=
 fi
 "$exe" --version >/dev/null || fail 'installed host cannot execute'
-printf 'SWRBOOT/1 staged\n'
+printf 'PBRBOOT/1 staged\n'
 IFS=' ' read -r magic verb count || exit 1
-[ "$magic" = SWRARGS/1 ] || fail 'invalid argument envelope'
+[ "$magic" = PBRARGS/1 ] || fail 'invalid argument envelope'
 case "$verb" in connect|start|attach|status|exec|stop) ;; *) fail 'invalid verb';; esac
 case "$count" in ''|*[!0-9]*) fail 'invalid argc';; esac
 [ "$count" -le 64 ] || fail 'too many arguments'
@@ -78,10 +79,10 @@ done
 # socket; its reported PID is never used to send a signal.
 status=0; observed=$("$exe" status) || status=$?
 tries=0
-while [ "$status" = 0 ] && [ "$observed" = 'WAYREMOTE/1 starting' ] && [ "$tries" -lt 40 ]; do
+while [ "$status" = 0 ] && [ "$observed" = 'PLAN-B-REMOTE/1 starting' ] && [ "$tries" -lt 40 ]; do
     sleep .05; tries=$((tries + 1)); observed=$("$exe" status) || status=$?
 done
-if [ "$status" = 0 ] && [ "$observed" != 'WAYREMOTE/1 absent' ]; then
+if [ "$status" = 0 ] && [ "$observed" != 'PLAN-B-REMOTE/1 absent' ]; then
     pid=${observed##* pid=}
     case "$pid" in ''|*[!0-9]*) fail 'cannot verify current desktop version';; esac
     running=$(sha256sum "/proc/$pid/exe") || fail 'cannot verify current desktop executable'
@@ -102,14 +103,14 @@ verify_foot() (
     [ "${found%% *}" = "$manifest" ] && sha256sum --status -c SHA256SUMS
 )
 case "$verb:$observed" in
-    'connect:WAYREMOTE/1 absent'|'start:WAYREMOTE/1 absent')
+    'connect:PLAN-B-REMOTE/1 absent'|'start:PLAN-B-REMOTE/1 absent')
         if [ "$#" = 0 ]; then set -- foot; fi ;;
 esac
 if [ "$#" = 1 ] && [ "$1" = foot ] && ! command -v foot >/dev/null 2>&1 &&
-   { [ "$verb" = exec ] || [ "$observed" = 'WAYREMOTE/1 absent' ]; }; then
-    printf 'SWRBOOT/1 foot\n'
+   { [ "$verb" = exec ] || [ "$observed" = 'PLAN-B-REMOTE/1 absent' ]; }; then
+    printf 'PBRBOOT/1 foot\n'
     IFS=' ' read -r magic fdigest fsize manifest || exit 1
-    [ "$magic" = SWRFOOT/1 ] || fail 'invalid foot envelope'
+    [ "$magic" = PBRFOOT/1 ] || fail 'invalid foot envelope'
     [ "${#fdigest}" = 64 ] || fail 'invalid foot digest'
     [ "${#manifest}" = 64 ] || fail 'invalid foot manifest'
     case "$fdigest$manifest" in *[!0-9a-f]*) fail 'invalid foot digest';; esac
@@ -122,7 +123,7 @@ if [ "$#" = 1 ] && [ "$1" = foot ] && ! command -v foot >/dev/null 2>&1 &&
     else
         tmp=$(mktemp "$dir/.upload.XXXXXXXXXX")
         staging=$(mktemp -d "$dir/.foot.XXXXXXXXXX")
-        printf 'SWRBOOT/1 foot-upload\n'
+        printf 'PBRBOOT/1 foot-upload\n'
         timeout 25 dd bs=65536 count="$fsize" iflag=count_bytes,fullblock of="$tmp" status=none || fail 'foot upload interrupted'
         (digest=$fdigest; size=$fsize; verify "$tmp") || fail 'uploaded foot verification failed'
         tar -xzf "$tmp" --no-same-owner -C "$staging" || fail 'foot extraction failed'
@@ -137,8 +138,8 @@ if [ "$verb" = connect ]; then
     if [ "$#" -gt 0 ]; then (exec 9>&-; "$exe" start -- "$@") >/dev/null || exit $?; else (exec 9>&-; "$exe" start) >/dev/null || exit $?; fi
     verb=attach; set --
 fi
-printf 'SWRBOOT/1 run\n'
-export SSH_WAYREMOTE_CONFIRM_EXIT=1
+printf 'PBRBOOT/1 run\n'
+export PLAN_B_REMOTE_CONFIRM_EXIT=1
 if [ "$verb" = attach ]; then
     flock -u 9; exec 9>&-
     exec "$exe" attach

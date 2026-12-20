@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Real X11 SDL events -> leased WR_INPUT -> Wayland fixture + window pixels."""
 import ctypes as C
 import json
@@ -61,7 +63,7 @@ class X11:
         self.x.XQueryTree(self.d,self.root,C.byref(root),C.byref(parent),C.byref(children),C.byref(count))
         for i in range(count.value):
             name=C.c_char_p()
-            if self.x.XFetchName(self.d,children[i],C.byref(name)) and name.value==b'ssh-wayremote':
+            if self.x.XFetchName(self.d,children[i],C.byref(name)) and name.value==b'plan-b-remote':
                 attrs=Attributes()
                 if self.x.XGetWindowAttributes(self.d,children[i],C.byref(attrs)) and attrs.map_state==2 and attrs.width>=1000:
                     self.window=children[i]

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Copy explicit release sources and archive cache, then run the offline full gate."""
 import argparse
 import hashlib
@@ -18,7 +20,7 @@ def main():
     p.add_argument('--work-dir',required=True,type=Path,help='new unused directory; retained with logs')
     p.add_argument('--source-cache',type=Path,default=ROOT/'source-cache')
     a=p.parse_args();dest=a.work_dir.resolve();dest.mkdir(parents=True,exist_ok=False)
-    source=dest/'ssh-wayremote';source.mkdir()
+    source=dest/'plan-b-remote';source.mkdir()
     paths=(ROOT/'packaging/source-files.txt').read_text().splitlines()+(ROOT/'tools/release-sources.txt').read_text().splitlines()
     manifest={}
     for name in paths:
@@ -43,9 +45,9 @@ def main():
             except subprocess.TimeoutExpired:os.killpg(child.pid,signal.SIGKILL);child.wait()
             rc=124
     record=dict(command='tools/check all',cwd=str(source),exit=rc,startedAt=start,completedAt=time.time(),platform=list(os.uname()),source=manifest)
-    client=source/'build/client/viewer/ssh-wayremote'
+    client=source/'build/client/viewer/plan-b-remote'
     selection=source/'build/last-deps.txt'
-    for name,f in [('client',client),('host',Path(selection.read_text().strip())/'host/ssh-wayremote-host' if selection.exists() else None)]:
+    for name,f in [('client',client),('host',Path(selection.read_text().strip())/'host/plan-b-remote-host' if selection.exists() else None)]:
         if f and f.exists():record[name+'SHA256']=hashlib.sha256(f.read_bytes()).hexdigest()
     for tool,args in [('python3',['--version']),('cc',['--version']),('ccache',['--version']),('meson',['--version']),('ninja',['--version']),('cmake',['--version']),('ssh',['-V'])]:
         try:

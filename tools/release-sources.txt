@@ -20,3 +20,13 @@ tests/portable-cli.py
 docs/windows.md
 tools/release-client
 docs/macos.md
+tools/screenshots.py
+docs/README.md
+docs/getting-started.md
+docs/using.md
+docs/troubleshooting.md
+docs/screenshots.md
+docs/images/plan-b-remote-terminal.png
+docs/images/plan-b-remote-menu.png
+docs/images/plan-b-remote-x11.png
+docs/testing.md

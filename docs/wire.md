@@ -1,6 +1,11 @@
 # SIXEL+ v1 desktop profile
 
-After the relay's bounded `WAYREMOTE/1 attached` readiness line, stdout contains
+The host sends frames to the viewer over the SSH connection. The viewer
+sends input, acknowledgments and session commands back on the same channel.
+
+## Starting the stream
+
+After the relay's bounded `PLAN-B-REMOTE/1 attached` readiness line, stdout contains
 only SIXEL+ bytes. Diagnostics use stderr. The client sends lease-bound upstream
 records from [session.md](session.md); `VT_REPLY` (type 9) carries exact terminal
 reply bytes. Input and lifecycle records are distinct from terminal replies.
@@ -121,7 +126,7 @@ queue peaks, callbacks, input delivery, status latency, ACK expiry despite PING,
 ID wrap, death mid-DCS, detached drawing, idle full refresh and late worker
 isolation. Both decoded pixels and independent RGB expectations are retained.
 Fixture-only telemetry, a bounded worker gate and frame-ID seeding require
-`SSH_WAYREMOTE_TESTING=1` in an isolated test owner. These controls are rejected
+`PLAN_B_REMOTE_TESTING=1` in an isolated test owner. These controls are rejected
 by ordinary owners and do not appear in the client interface.
 
 `client/vendor/ssh-desktop/` contains the unmodified decoder subset pinned to

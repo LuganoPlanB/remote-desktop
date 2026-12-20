@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Real loopback OpenSSH, synthetic account, empty homes and test-only trust."""
 import base64
 import ctypes
@@ -19,11 +21,11 @@ import time
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
-BUILD=Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
+BUILD=Path(os.environ['PLAN_B_REMOTE_TEST_BUILD'])
 VERSION=(ROOT/'VERSION').read_text().strip()
-HOST=BUILD/'host/ssh-wayremote-host'
-CLIENT=ROOT/'build/client/viewer/ssh-wayremote'
-if os.readlink('/proc/self/ns/pid')==os.environ.get('SSH_WAYREMOTE_TEST_PARENT_PID_NS') or not os.environ.get('SSH_WAYREMOTE_TEST_PARENT_PID_NS'):
+HOST=BUILD/'host/plan-b-remote-host'
+CLIENT=ROOT/'build/client/viewer/plan-b-remote'
+if os.readlink('/proc/self/ns/pid')==os.environ.get('PLAN_B_REMOTE_TEST_PARENT_PID_NS') or not os.environ.get('PLAN_B_REMOTE_TEST_PARENT_PID_NS'):
     raise SystemExit('SSH checks require tools/check ssh isolated namespaces')
 assert ctypes.CDLL(None).prctl(36,1,0,0,0)==0
 EVIDENCE=BUILD/'ssh-evidence';EVIDENCE.mkdir(exist_ok=True)
@@ -91,7 +93,7 @@ SetEnv LANG=C.UTF-8
             except OSError:return False
         self.wait(listening)
         self.digest=hashlib.sha256(HOST.read_bytes()).hexdigest()
-        self.directory=self.home/'.local/lib/ssh-wayremote'
+        self.directory=self.home/'.local/lib/plan-b-remote'
         self.installed=self.directory/(f'host-{VERSION}-'+self.digest)
 
     def tearDown(self):
@@ -113,7 +115,7 @@ SetEnv LANG=C.UTF-8
         shutil.copyfile(self.root/'sshd.log',target/'sshd.log')
         (target/'cleanup.json').write_text(json.dumps({'owner_status':run(HOST,'status').stdout.decode(),'upload_temps':list(map(str,self.directory.glob('.upload.*'))),'sshd_reaped':self.server.returncode is not None}))
         shutil.rmtree(self.root);shutil.rmtree(self.home)
-        shutil.rmtree(Path(f'/tmp/ssh-wayremote-{os.getuid()}'),ignore_errors=True)
+        shutil.rmtree(Path(f'/tmp/plan-b-remote-{os.getuid()}'),ignore_errors=True)
 
     def cli(self,*args,config=None):
         return run(CLIENT,'--ssh-config',config or self.config,*args)
@@ -161,21 +163,21 @@ SetEnv LANG=C.UTF-8
         # The last case passes the archive check but fails the file manifest.
         for payload in (data[:4096], data[:-1]+bytes([data[-1]^1]), data):
             child=self.bootstrap_for_digest(self.digest,HOST)
-            child.stdin.write(b'SWRARGS/1 start 0\n');child.stdin.flush()
-            self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 foot\n')
-            child.stdin.write(f'SWRFOOT/1 {digest} {len(data)} {"0"*64}\n'.encode());child.stdin.flush()
-            self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 foot-upload\n')
+            child.stdin.write(b'PBRARGS/1 start 0\n');child.stdin.flush()
+            self.assertEqual(child.stdout.readline(),b'PBRBOOT/1 foot\n')
+            child.stdin.write(f'PBRFOOT/1 {digest} {len(data)} {"0"*64}\n'.encode());child.stdin.flush()
+            self.assertEqual(child.stdout.readline(),b'PBRBOOT/1 foot-upload\n')
             out,err=child.communicate(payload,timeout=30)
             self.assertNotEqual(child.returncode,0,(out,err))
             self.assertIn(b'foot verification failed',err)
             for pattern in ('.upload.*','.foot.*','foot-*'):
                 self.assertFalse(list(self.directory.glob(pattern)))
-        self.assertEqual(run(HOST,'status').stdout,b'WAYREMOTE/1 absent\n')
+        self.assertEqual(run(HOST,'status').stdout,b'PLAN-B-REMOTE/1 absent\n')
 
     def test_first_upload_cache_hit_status_and_stop(self):
         result=self.cli('status','fixture')
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(result.stdout,b'WAYREMOTE/1 absent\n');self.assertEqual(result.stderr,b'')
+        self.assertEqual(result.stdout,b'PLAN-B-REMOTE/1 absent\n');self.assertEqual(result.stderr,b'')
         self.assertEqual(self.installed.read_bytes(),HOST.read_bytes())
         self.assertEqual(self.installed.stat().st_mode&0o777,0o700)
         stamp=self.installed.stat().st_mtime_ns
@@ -244,7 +246,7 @@ SetEnv LANG=C.UTF-8
         self.assertEqual(child.returncode,0,err);self.assertEqual(out,b'');self.assertIn(b'stop confirmed',err)
         child=begin(True);os.killpg(child.pid,signal.SIGINT);out,err=child.communicate(timeout=10)
         self.assertEqual(child.returncode,0,err);self.assertEqual(out,b'');self.assertIn(b'stop confirmed',err)
-        self.assertEqual(run(HOST,'status').stdout,b'WAYREMOTE/1 absent\n')
+        self.assertEqual(run(HOST,'status').stdout,b'PLAN-B-REMOTE/1 absent\n')
 
     def test_literal_empty_newline_arguments_locale_and_stderr(self):
         script=self.home/'app.py'
@@ -265,9 +267,9 @@ SetEnv LANG=C.UTF-8
         command="sh -c '"+script.replace("'","'\\''")+"'"
         child=subprocess.Popen(['ssh','-T','-F',self.config,'fixture',command],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         self.children.append(child)
-        self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 Linux x86_64\n')
-        child.stdin.write(f'SWRPAYLOAD/1 {self.digest} {HOST.stat().st_size}\n'.encode());child.stdin.flush()
-        self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 upload\n')
+        self.assertEqual(child.stdout.readline(),b'PBRBOOT/1 Linux x86_64\n')
+        child.stdin.write(f'PBRPAYLOAD/1 {self.digest} {HOST.stat().st_size}\n'.encode());child.stdin.flush()
+        self.assertEqual(child.stdout.readline(),b'PBRBOOT/1 upload\n')
         return child
 
     def test_interrupted_and_corrupt_upload_cleanup(self):
@@ -279,7 +281,7 @@ SetEnv LANG=C.UTF-8
             self.assertNotEqual(child.returncode,0,(out,err))
             self.assertFalse(self.installed.exists())
             self.assertEqual(list(self.directory.glob('.upload.*')),[])
-        self.assertEqual(run(HOST,'status').stdout,b'WAYREMOTE/1 absent\n')
+        self.assertEqual(run(HOST,'status').stdout,b'PLAN-B-REMOTE/1 absent\n')
 
     def test_cache_verification_permissions_and_version_mismatch_preserve_owner(self):
         result=self.cli('start','fixture','--','/bin/sleep','600');self.assertEqual(result.returncode,0,result.stderr)
@@ -299,7 +301,7 @@ SetEnv LANG=C.UTF-8
         other=self.root/'other';other.write_bytes(HOST.read_bytes()+b'new-version');other.chmod(0o700)
         newer=hashlib.sha256(other.read_bytes()).hexdigest()
         child=self.bootstrap_for_digest(newer,other)
-        request=b'SWRARGS/1 stop 0\n'
+        request=b'PBRARGS/1 stop 0\n'
         out,err=child.communicate(request,timeout=10)
         self.assertNotEqual(child.returncode,0)
         self.assertIn(b'version mismatch',err)
@@ -310,22 +312,22 @@ SetEnv LANG=C.UTF-8
         installed=self.directory/(f'host-{VERSION}-'+digest);shutil.copyfile(binary,installed);installed.chmod(0o700)
         script=(CLIENT.parent/'bootstrap.sh').read_text();command="sh -c '"+script.replace("'","'\\''")+"'"
         child=subprocess.Popen(['ssh','-T','-F',self.config,'fixture',command],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE);self.children.append(child)
-        self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 Linux x86_64\n')
-        child.stdin.write(f'SWRPAYLOAD/1 {digest} {binary.stat().st_size}\n'.encode());child.stdin.flush()
-        self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 cached\n');self.assertEqual(child.stdout.readline(),b'SWRBOOT/1 staged\n')
+        self.assertEqual(child.stdout.readline(),b'PBRBOOT/1 Linux x86_64\n')
+        child.stdin.write(f'PBRPAYLOAD/1 {digest} {binary.stat().st_size}\n'.encode());child.stdin.flush()
+        self.assertEqual(child.stdout.readline(),b'PBRBOOT/1 cached\n');self.assertEqual(child.stdout.readline(),b'PBRBOOT/1 staged\n')
         return child
 
     def test_unwritable_directory_denied_login_and_changed_host_key(self):
         self.directory.mkdir(parents=True);self.directory.chmod(0o500)
         result=self.cli('start','fixture','--','/bin/sleep','600');self.assertNotEqual(result.returncode,0)
         self.directory.chmod(0o700)
-        self.assertEqual(run(HOST,'status').stdout,b'WAYREMOTE/1 absent\n')
+        self.assertEqual(run(HOST,'status').stdout,b'PLAN-B-REMOTE/1 absent\n')
         denied=self.root/'denied';denied.write_text(self.config.read_text().replace('User demo','User nobody'))
         result=self.cli('start','fixture',config=denied);self.assertNotEqual(result.returncode,0)
         self.known.write_text(f'[127.0.0.1]:{self.port} '+(self.root/'identity.pub').read_text())
         result=self.cli('start','fixture');self.assertNotEqual(result.returncode,0)
         self.assertIn(b'HOST IDENTIFICATION HAS CHANGED',result.stderr)
-        self.assertEqual(run(HOST,'status').stdout,b'WAYREMOTE/1 absent\n')
+        self.assertEqual(run(HOST,'status').stdout,b'PLAN-B-REMOTE/1 absent\n')
 
     def test_unsupported_cpu_stops_before_upload(self):
         fake=self.root/'fakebin';fake.mkdir()
@@ -336,7 +338,7 @@ SetEnv LANG=C.UTF-8
         self.assertNotEqual(result.returncode,0)
         self.assertIn(b'unsupported remote platform',result.stderr)
         self.assertFalse(self.directory.exists())
-        self.assertEqual(run(HOST,'status').stdout,b'WAYREMOTE/1 absent\n')
+        self.assertEqual(run(HOST,'status').stdout,b'PLAN-B-REMOTE/1 absent\n')
 
     def test_killed_client_during_slow_upload_cannot_launch_app(self):
         fake=self.root/'fakebin';fake.mkdir()
@@ -350,7 +352,7 @@ SetEnv LANG=C.UTF-8
         child.kill();child.communicate(timeout=6)
         self.wait(lambda:not list(self.directory.glob('.upload.*')),seconds=7)
         self.assertFalse(app.exists())
-        self.assertEqual(run(HOST,'status').stdout,b'WAYREMOTE/1 absent\n')
+        self.assertEqual(run(HOST,'status').stdout,b'PLAN-B-REMOTE/1 absent\n')
 
     def test_management_preserves_descriptor_flags_and_internal_tty_rejected(self):
         source=(self.root/'stdin').open('wb+');target=(self.root/'stdout').open('wb+')

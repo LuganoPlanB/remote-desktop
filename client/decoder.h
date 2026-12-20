@@ -1,5 +1,7 @@
-#ifndef WAYREMOTE_DECODER_H
-#define WAYREMOTE_DECODER_H
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef PLAN_B_REMOTE_DECODER_H
+#define PLAN_B_REMOTE_DECODER_H
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

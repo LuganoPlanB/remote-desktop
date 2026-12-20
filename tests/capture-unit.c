@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Exercise real wlr_buffer access pairing with independent RGB expectations. */
 #include "../host/capture.h"
 #include <assert.h>

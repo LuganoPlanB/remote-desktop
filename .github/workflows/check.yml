@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: wayremote-${{ github.workflow }}-${{ github.ref }}
+  group: plan-b-remote-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -127,6 +127,18 @@ jobs:
           tools/release-linux
           tools/release-host "$TARGET" "$(cat build/last-deps.txt)"
 
+      - name: Save viewer screenshots for the website
+        if: matrix.target == 'x86_64'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: screenshots
+          path: |
+            build/release/plan-b-remote-terminal.png
+            build/release/plan-b-remote-menu.png
+            build/release/plan-b-remote-x11.png
+            build/release/screenshots.json
+          if-no-files-found: error
+
       - name: Cross-compile the Windows console client with the tested Linux payload
         if: matrix.target == 'x86_64'
         shell: bash
@@ -212,9 +224,9 @@ jobs:
           python -m pip install --disable-pip-version-check paramiko==4.0.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Set-Content VERSION $env:VERSION_NUMBER -Encoding ascii
-          $zip = "candidate/ssh-wayremote-v$env:VERSION_NUMBER-windows-$env:ARCH.zip"
+          $zip = "candidate/plan-b-remote-v$env:VERSION_NUMBER-windows-$env:ARCH.zip"
           Expand-Archive -LiteralPath $zip -DestinationPath "Windows CLI"
-          python tests/portable-cli.py "Windows CLI/ssh-wayremote.exe" "candidate/ssh-wayremote-host-v$env:VERSION_NUMBER-linux-x86_64" "$env:ARCH"
+          python tests/portable-cli.py "Windows CLI/plan-b-remote.exe" "candidate/plan-b-remote-host-v$env:VERSION_NUMBER-linux-x86_64" "$env:ARCH"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-${{ matrix.arch }}
@@ -255,18 +267,18 @@ jobs:
           command -v aria2c >/dev/null || brew install aria2
           printf '%s\n' "$VERSION_NUMBER" > VERSION
           python -m pip install --disable-pip-version-check paramiko==4.0.0 ninja
-          base="ssh-wayremote-v$VERSION_NUMBER"
+          base="plan-b-remote-v$VERSION_NUMBER"
           linux="candidate/$base-linux-x86_64"
           tar -xzf "$linux.tar.gz" -C candidate
           python tools/build-client --macos "$linux"
           tools/release-client macos "$ARCH" --linux-release "$linux"
           ditto -x -k "build/macos-$ARCH/package/$base-macos-$ARCH.zip" "Mac CLI"
-          client="Mac CLI/ssh-wayremote"
+          client="Mac CLI/plan-b-remote"
           codesign --verify --strict "$client"
           lipo "$client" -verify_arch "$ARCH"
           otool -L "$client" | tail -n +2 | awk '$1 !~ /^\/(System\/Library|usr\/lib)\// { print; exit 1 }'
           ln -s "$client" cli-link
-          python tests/portable-cli.py cli-link "candidate/ssh-wayremote-host-v$VERSION_NUMBER-linux-x86_64" "$ARCH"
+          python tests/portable-cli.py cli-link "candidate/plan-b-remote-host-v$VERSION_NUMBER-linux-x86_64" "$ARCH"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: macos-${{ matrix.arch }}
@@ -292,17 +304,17 @@ jobs:
         run: |
           hosts=()
           for target in x86_64 arm_hf arm_64 riscv_64; do
-            host="ssh-wayremote-host-$TAG-linux-$target"
+            host="plan-b-remote-host-$TAG-linux-$target"
             [[ -s $host ]]
             hosts+=("$host")
             cat "SHA256SUMS.$target" >> SHA256SUMS
           done
           clients=()
           for target in {windows,macos}-{x86_64,arm64}; do
-            clients+=("ssh-wayremote-$TAG-$target.zip")
+            clients+=("plan-b-remote-$TAG-$target.zip")
             cat "SHA256SUMS.$target" >> SHA256SUMS
           done
           sha256sum -c SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "ssh-wayremote $TAG" --generate-notes \
-            "ssh-wayremote-$TAG-linux-x86_64.tar.gz" "ssh-wayremote-$TAG-source.tar.gz" "${clients[@]}" "${hosts[@]}" SHA256SUMS
+            --title "plan-b-remote $TAG" --generate-notes \
+            "plan-b-remote-$TAG-linux-x86_64.tar.gz" "plan-b-remote-$TAG-source.tar.gz" "${clients[@]}" "${hosts[@]}" plan-b-remote-{terminal,menu,x11}.png screenshots.json SHA256SUMS

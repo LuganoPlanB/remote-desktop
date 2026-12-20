@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise actual xdg-shell requests, seat focus and isolated direct launches."""
 import os
 from pathlib import Path
@@ -110,7 +112,7 @@ class Windows(unittest.TestCase):
             self.wait_for(lambda: 'PAINT top' in self.app_log(name))
         self.assertIn('inherited=0 null_stdio=1', self.app_log(name))
         self.assertIn('term_blocked=0 int_blocked=0 chld_blocked=0', self.app_log(name))
-        self.assertIn(f'runtime={self.root} display=wayremote-0 parent_display=unset wayland_socket=unset', self.app_log(name))
+        self.assertIn(f'runtime={self.root} display=plan-b-remote-0 parent_display=unset wayland_socket=unset', self.app_log(name))
 
     def image(self, name, windows):
         expected = oracle(windows,self.pointer_cursor)
@@ -196,7 +198,7 @@ class Windows(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertNotIn('READY ', result.stdout)
         self.assertIn('exec_errors=1 reaped=1 remaining=0', result.stdout)
-        self.assertFalse((self.root / 'wayremote-0').exists())
+        self.assertFalse((self.root / 'plan-b-remote-0').exists())
 
     def test_child_setup_failure_reports_error_and_cleans_up(self):
         # Omit /dev/null while retaining SHM: compositor initializes but the
@@ -211,7 +213,7 @@ class Windows(unittest.TestCase):
         self.assertIn('errno=2', result.stdout)
         self.assertIn('exec_errors=1 reaped=1 remaining=0', result.stdout)
         self.assertFalse((self.root / 'bad.log').exists())
-        self.assertFalse((self.root / 'wayremote-0').exists())
+        self.assertFalse((self.root / 'plan-b-remote-0').exists())
 
 
 if __name__ == '__main__':

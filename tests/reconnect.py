@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Release CLI + real foot + independent OpenSSH sessions in private namespaces."""
 import base64
 import ctypes
@@ -67,12 +69,12 @@ class Reconnect(unittest.TestCase):
         ssh.SSH.setUp(self)
         self.observed=[];self.serial=0
         self.evidence=EVIDENCE/self._testMethodName;self.evidence.mkdir(exist_ok=True)
-        self.path=Path(f'/tmp/ssh-wayremote-{os.getuid()}')
+        self.path=Path(f'/tmp/plan-b-remote-{os.getuid()}')
         self.helpers=self.home/'helpers';self.helpers.mkdir()
         foot=self.helpers/'foot'
         foot.write_text('#!/bin/sh\n'+('export LD_LIBRARY_PATH=/foot/lib/x86_64-linux-gnu\nexec /foot/bin/foot "$@"\n' if Path('/foot/bin/foot').exists() else 'exec /usr/bin/foot "$@"\n'))
         foot.chmod(0o700)
-        self.server_config.write_text(self.server_config.read_text().replace('SetEnv LANG=C.UTF-8','SetEnv LANG=C.UTF-8 SSH_WAYREMOTE_TESTING=1'))
+        self.server_config.write_text(self.server_config.read_text().replace('SetEnv LANG=C.UTF-8','SetEnv LANG=C.UTF-8 PLAN_B_REMOTE_TESTING=1'))
         if bundled:
             ssh.SSH.restrict_to_bootstrap_tools(self)
         else:

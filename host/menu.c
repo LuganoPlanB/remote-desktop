@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* A compositor-owned scene buffer keeps the menu in the same frame and
  * coordinate space as remote windows, without a font server or toolkit. */
 #include "menu.h"

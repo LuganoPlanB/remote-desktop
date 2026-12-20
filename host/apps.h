@@ -1,5 +1,7 @@
-#ifndef WAYREMOTE_APPS_H
-#define WAYREMOTE_APPS_H
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef PLAN_B_REMOTE_APPS_H
+#define PLAN_B_REMOTE_APPS_H
 #include <stdbool.h>
 #include <sys/types.h>
 #include <wayland-server-core.h>

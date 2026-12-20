@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Native SDL rendered-pixel matrix and bounded injected/real relay lifecycle."""
 import ctypes as C
 import os
@@ -14,7 +16,7 @@ import zlib
 import owner
 
 ROOT=Path(__file__).resolve().parents[1]
-BIN=ROOT/'build/client/viewer/ssh-wayremote'
+BIN=ROOT/'build/client/viewer/plan-b-remote'
 SCENARIO=BIN.with_name('viewer-scenario')
 EVIDENCE=owner.BUILD/'viewer-evidence';EVIDENCE.mkdir(exist_ok=True)
 
@@ -104,7 +106,7 @@ class Viewer(unittest.TestCase):
         window=0
         for i in range(count.value):
             name=C.c_char_p()
-            if x.XFetchName(d,children[i],C.byref(name)) and name.value==b'ssh-wayremote':window=children[i]
+            if x.XFetchName(d,children[i],C.byref(name)) and name.value==b'plan-b-remote':window=children[i]
             if name:x.XFree(name)
         x.XFree(children);self.assertTrue(window)
         class Message(C.Structure):
@@ -132,7 +134,7 @@ signal.signal(signal.SIGINT,signal.SIG_IGN)
 mode=sys.argv[0].split('-')[-1] if False else '''+repr(mode)+'''
 if mode=='busy': sys.exit(4)
 if mode=='before': time.sleep(.2);sys.exit(0)
-print('WAYREMOTE/1 attached instance='+'01'*16+' lease='+'02'*16,flush=True)
+print('PLAN-B-REMOTE/1 attached instance='+'01'*16+' lease='+'02'*16,flush=True)
 if mode=='eof': sys.stdout.buffer.write(b'\\x1bP=1;');sys.stdout.flush();sys.exit(0)
 if mode=='eof-held': os.close(1);time.sleep(20)
 if mode=='blocked': time.sleep(20)

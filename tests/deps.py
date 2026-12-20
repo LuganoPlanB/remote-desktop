@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build provenance and dependency isolation checks against a fresh build."""
 import hashlib
 import importlib.util
@@ -14,7 +16,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
+BUILD = Path(os.environ['PLAN_B_REMOTE_TEST_BUILD'])
 spec = importlib.util.spec_from_file_location('builder', ROOT / 'tools/native-build.py')
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)

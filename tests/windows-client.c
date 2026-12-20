@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Original 1x 3x5 bitmap glyphs and deterministic wl_shm windows/popups. */
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>

@@ -1,5 +1,7 @@
-#ifndef SSH_WAYREMOTE_DESKTOP_H
-#define SSH_WAYREMOTE_DESKTOP_H
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef PLAN_B_REMOTE_DESKTOP_H
+#define PLAN_B_REMOTE_DESKTOP_H
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/types.h>

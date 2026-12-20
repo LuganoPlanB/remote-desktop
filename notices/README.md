@@ -1,8 +1,12 @@
 # Source origins and notices
 
-The client decoder and its profile guard are GPL-3.0-or-later.
-The host's own source license is unspecified pending owner selection; the GPL
-texts here apply to the components identified below. The desktop scene and
+Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+
+plan-b-remote is free software. You can redistribute it and modify it under
+the GNU General Public License, version 3 or any later version
+(`GPL-3.0-or-later`). It comes without warranty. See `GPL-3` for the full text.
+
+Third-party components retain their own licenses. The desktop scene and
 listener structure adapts TinyWL from wlroots 0.20.3, commit
 `4748d7d6088bf598e8f0858f128b9d2c99f3f6e0`, `tinywl/tinywl.c` (CC0;
 see `tinywl-LICENSE`). Dependency sources are
@@ -40,8 +44,7 @@ source archives. Build-native tools are not shipped inside the target executable
 
 The expanded keymap preserves xkeyboard-config semantics without runtime
 includes. `host/cursor.h` is an original geometric arrow drawn for this project,
-with no external image or theme source. The host license remains unspecified
-as stated above; dependency notices do not select a license for new host code.
+with no external image or theme source.
 
 Additional runtime notice sources:
 
@@ -72,5 +75,6 @@ New client code is GPL-3.0-or-later; its viewport implementation is informed by
 the attributed ssh-desktop frontend. The client links native system zlib and
 SDL's X11 dependencies; the static host dependency contract is unchanged.
 
-The optional system Xwayland executable and its dependencies are supplied by the
-host operating system and are not included in the payload.
+Each Linux host embeds [Dyne Xwayland](https://github.com/dyne/xwayland/releases/tag/v0.1.0).
+The release page links to the source. `tools/xwayland.json` lists the binary checksums. If the remote
+system provides Xwayland, the host uses that installation first.

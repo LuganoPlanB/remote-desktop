@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Observe the deployed ELF in an empty namespace with only scratch SHM."""
 import hashlib
 import json
@@ -13,8 +15,8 @@ import unittest
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
-BINARY = BUILD / 'host/ssh-wayremote-host'
+BUILD = Path(os.environ['PLAN_B_REMOTE_TEST_BUILD'])
+BINARY = BUILD / 'host/plan-b-remote-host'
 
 
 def limits():

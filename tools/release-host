@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Check the exact static executable before staging it for GitHub Releases."""
 import argparse
 import hashlib
@@ -34,7 +36,7 @@ def verify(host, target, version):
         raise ValueError('host must be statically linked')
     runner = [emulator] if emulator else []
     identity = subprocess.check_output([*runner, host, '--version'], text=True, timeout=30)
-    if not identity.startswith('ssh-wayremote-host ') or 'version=' + version not in identity.split():
+    if not identity.startswith('plan-b-remote-host ') or 'version=' + version not in identity.split():
         raise ValueError('host version mismatch')
     # Compare against the exact release bytes from the build's pinned cache.
     xwl = json.loads((ROOT / 'tools/xwayland.json').read_text())
@@ -77,11 +79,11 @@ def main():
     if (inputs['target'] != args.target or inputs['tree_sha256'] != pin['tree_sha256'] or
             inputs['compiler_sha256'] != pin['compiler_sha256']):
         parser.error('build does not match the pinned release toolchain for ' + args.target)
-    host = args.build.resolve() / 'host/ssh-wayremote-host'
+    host = args.build.resolve() / 'host/plan-b-remote-host'
     digest = verify(host, args.target, version)
     release = ROOT / 'build/release'
     release.mkdir(parents=True, exist_ok=True)
-    name = f'ssh-wayremote-host-v{version}-linux-{args.target}'
+    name = f'plan-b-remote-host-v{version}-linux-{args.target}'
     shutil.copy(host, release / name)
     (release / ('SHA256SUMS.' + args.target)).write_text(f'{digest}  {name}\n')
 

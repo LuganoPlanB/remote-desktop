@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 /* GPL-3.0-or-later: profile guard around the attributed, unmodified VT import.
  * A generic VT deliberately tolerates controls that this desktop profile must
  * reject. Validate complete packets before allowing them to mutate the VT. */

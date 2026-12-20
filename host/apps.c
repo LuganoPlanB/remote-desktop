@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include <stdbool.h>
 #include "apps.h"
@@ -177,7 +179,7 @@ int apps_spawn(struct app_manager *manager, char *const argv[], pid_t *pid) {
         /* WLR_XWAYLAND can name a host-only close-on-exec descriptor. */
         strncmp(environ[i],"WLR_XWAYLAND=/proc/self/fd/",sizeof("WLR_XWAYLAND=/proc/self/fd/")-1) &&
         strncmp(environ[i],"DISPLAY=",8) && strncmp(environ[i],"XAUTHORITY=",11)) environment[used++]=environ[i];
-    environment[used++]=runtime;environment[used++]="WAYLAND_DISPLAY=wayremote-0";
+    environment[used++]=runtime;environment[used++]="WAYLAND_DISPLAY=plan-b-remote-0";
     if (xdisplay) environment[used++]=xdisplay;
     int resolve_error=ENOMEM; char **programs=executable_paths(argv[0],&resolve_error);
     pid_t child = fork();

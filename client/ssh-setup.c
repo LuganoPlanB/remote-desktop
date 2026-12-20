@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ssh.h"
 #include "payload.h"
 #include "ssh-bootstrap.h"
@@ -18,7 +19,7 @@ static int line(struct ssh_io *channel,char text[512],long long deadline) {
 }
 static int put(struct ssh_io *channel,const char *s,long long deadline) {return ssh_transfer(channel,(void *)s,strlen(s),true,deadline);}
 static int arguments(struct ssh_io *channel,const char *verb,int argc,char **argv,long long deadline) {
-    char header[100];snprintf(header,sizeof(header),"SWRARGS/1 %s %d\n",verb,argc);
+    char header[100];snprintf(header,sizeof(header),"PBRARGS/1 %s %d\n",verb,argc);
     if(put(channel,header,deadline)) return 1;
     static const char digits[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t total=4;
@@ -45,30 +46,30 @@ int ssh_setup(struct ssh_io *channel, const char *verb, int count, char **app, l
     char response[512];unsigned noise=0;unsigned char *payload=NULL;size_t size;const char *digest;
     do {
         if(line(channel,response,deadline)) goto fail;
-        if(!strncmp(response,"SWRBOOT/",8)) break;
+        if(!strncmp(response,"PBRBOOT/",8)) break;
         noise+=(unsigned)strlen(response)+1;if(noise>4096) goto fail;
         fprintf(stderr,"remote startup: %s\n",response);
     } while(1);
-    if(strcmp(response,"SWRBOOT/1 Linux x86_64")) {fprintf(stderr,"unsupported remote platform: %s\n",response);goto fail;}
+    if(strcmp(response,"PBRBOOT/1 Linux x86_64")) {fprintf(stderr,"unsupported remote platform: %s\n",response);goto fail;}
     if(payload_unpack(&payload,&size,&digest)) goto fail;
-    char header[192];snprintf(header,sizeof(header),"SWRPAYLOAD/1 %s %zu\n",digest,size);
+    char header[192];snprintf(header,sizeof(header),"PBRPAYLOAD/1 %s %zu\n",digest,size);
     if(put(channel,header,deadline) || line(channel,response,deadline)) goto fail;
-    if(!strcmp(response,"SWRBOOT/1 upload")) {
+    if(!strcmp(response,"PBRBOOT/1 upload")) {
         if(ssh_transfer(channel,payload,size,true,deadline)) goto fail;
-    } else if(strcmp(response,"SWRBOOT/1 cached")) goto fail;
+    } else if(strcmp(response,"PBRBOOT/1 cached")) goto fail;
     free(payload);payload=NULL;
-    if(line(channel,response,deadline) || strcmp(response,"SWRBOOT/1 staged") ||
+    if(line(channel,response,deadline) || strcmp(response,"PBRBOOT/1 staged") ||
        arguments(channel,verb,count,app,deadline) || line(channel,response,deadline)) goto fail;
-    if(!strcmp(response,"SWRBOOT/1 foot")) {
+    if(!strcmp(response,"PBRBOOT/1 foot")) {
         const char *manifest;
         const unsigned char *foot=payload_foot(&size,&digest,&manifest);
-        snprintf(header,sizeof(header),"SWRFOOT/1 %s %zu %s\n",digest,size,manifest);
+        snprintf(header,sizeof(header),"PBRFOOT/1 %s %zu %s\n",digest,size,manifest);
         if(put(channel,header,deadline) || line(channel,response,deadline)) goto fail;
-        if(!strcmp(response,"SWRBOOT/1 foot-upload")) {
+        if(!strcmp(response,"PBRBOOT/1 foot-upload")) {
             if(ssh_transfer(channel,(void *)foot,size,true,deadline) || line(channel,response,deadline)) goto fail;
         }
     }
-    if(strcmp(response,"SWRBOOT/1 run")) goto fail;
+    if(strcmp(response,"PBRBOOT/1 run")) goto fail;
     return WR_OK;
 fail:
     free(payload);

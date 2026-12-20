@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Verify the shipped embedded host and deliberate malformed build fixtures."""
 import hashlib
 import json
@@ -12,9 +14,9 @@ import zlib
 from static import isolated
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
-HOST = BUILD / 'host/ssh-wayremote-host'
-CLIENT = ROOT / 'build/client/viewer/ssh-wayremote'
+BUILD = Path(os.environ['PLAN_B_REMOTE_TEST_BUILD'])
+HOST = BUILD / 'host/plan-b-remote-host'
+CLIENT = ROOT / 'build/client/viewer/plan-b-remote'
 
 
 def run(*args, **kwargs):
@@ -38,6 +40,11 @@ class Payload(unittest.TestCase):
         self.assertEqual((info['os'], info['cpu'], info['protocol']), ('linux', 'x86_64', 1))
         version = (ROOT / 'VERSION').read_text().strip()
         self.assertEqual(info['version'], version)
+        for binary in (CLIENT, HOST):
+            banner = run(binary, '--version').stdout.decode()
+            self.assertTrue(banner.startswith(binary.name + ' '))
+            self.assertIn('Copyright (C) 2026-2027 Denis Roio, Plan-B foundation', banner)
+            self.assertIn('GPLv3+', banner)
         self.assertEqual(run(CLIENT, '--version').stdout.decode().split()[1], version)
         self.assertIn('version=' + version, run(HOST, '--version').stdout.decode().split())
         self.assertEqual(info['size'], HOST.stat().st_size)
@@ -125,22 +132,22 @@ class Payload(unittest.TestCase):
                          '-DSDL3_DIR='+str(ROOT/'build/client/sdl'),'-DWR_HOST_BINARY='+str(host),
                          '-DWR_FOOT_ARCHIVE='+str(BUILD/'foot.tar.gz'),
                          '-DCMAKE_C_COMPILER_LAUNCHER=ccache'),
-                        ('cmake','--build',output,'--target','ssh-wayremote','--parallel','4')]:
+                        ('cmake','--build',output,'--target','plan-b-remote','--parallel','4')]:
             result=run(*command);self.assertEqual(result.returncode,0,result.stderr)
         first=(output/'host-payload.h').read_bytes()
         # Preserve size and restore an older timestamp: mtime is not identity.
         data=host.read_bytes();host.write_bytes(data[:-1]+b'B')
         stamp=(output/'host-payload.h').stat().st_mtime-60
         os.utime(host,(stamp,stamp))
-        result=run('cmake','--build',output,'--target','ssh-wayremote','--parallel','4');self.assertEqual(result.returncode,0,result.stderr)
+        result=run('cmake','--build',output,'--target','plan-b-remote','--parallel','4');self.assertEqual(result.returncode,0,result.stderr)
         self.assertNotEqual((output/'host-payload.h').read_bytes(),first)
-        result=run(output/'ssh-wayremote','--extract-host',fixture/'extracted')
+        result=run(output/'plan-b-remote','--extract-host',fixture/'extracted')
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual((fixture/'extracted').read_bytes(),host.read_bytes())
 
     def test_package_rejects_mismatched_host(self):
         build=self.root/'selected';(build/'host').mkdir(parents=True)
-        (build/'host/ssh-wayremote-host').write_bytes(HOST.read_bytes()+b'different')
+        (build/'host/plan-b-remote-host').write_bytes(HOST.read_bytes()+b'different')
         result=run('python3',ROOT/'tools/package-client.py',CLIENT,build)
         self.assertNotEqual(result.returncode,0)
         self.assertIn(b'differs from selected tested host',result.stderr)
@@ -148,7 +155,7 @@ class Payload(unittest.TestCase):
     def test_source_archive_without_git_and_no_unrelated_files(self):
         with tarfile.open(CLIENT.parent/'delivery/corresponding-source.tar.gz') as archive:
             archive.extractall(self.root,filter='data')
-        source=self.root/'ssh-wayremote'
+        source=self.root/'plan-b-remote'
         self.assertEqual((source/'VERSION').read_bytes(), (ROOT/'VERSION').read_bytes())
         (source/'private-user-file').write_text('must not ship')
         (source/'notices/local.note').write_text('must not ship either')
@@ -166,7 +173,8 @@ class Payload(unittest.TestCase):
         info=json.loads((delivery/'manifest.json').read_text())
         self.assertEqual(info['client_sha256'],hashlib.sha256(CLIENT.read_bytes()).hexdigest())
         self.assertEqual(info['source_archive_sha256'],hashlib.sha256((delivery/'corresponding-source.tar.gz').read_bytes()).hexdigest())
-        self.assertIn('client/payload.c',info['source_files'])
+        for name in ('client/payload.c', 'LICENSE', 'tools/screenshots.py', 'docs/README.md'):
+            self.assertIn(name, info['source_files'])
         self.assertTrue((delivery/'notices/ssh-desktop-GPL-3.0').is_file())
         self.assertTrue((delivery/'build-inputs.json').is_file())
 

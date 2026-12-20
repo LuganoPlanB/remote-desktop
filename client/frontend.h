@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef WR_FRONTEND_H
 #define WR_FRONTEND_H
 #include <SDL3/SDL.h>

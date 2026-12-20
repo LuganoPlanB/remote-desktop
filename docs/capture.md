@@ -1,6 +1,9 @@
-# Composed desktop snapshots
+# Capturing the remote desktop
 
-The host listens to successful output buffer commits after scene composition,
+The host keeps a copy of the latest desktop so a returning viewer can see
+the entire screen even when every application is idle.
+
+The host reads the output buffer after the compositor commits each frame,
 including a software output cursor only for legacy viewers and diagnostics.
 Current viewers use the local pointer, so motion alone never damages the output.
 The host reads the buffer with paired read-only

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "owner.h"
 #include "desktop.h"
@@ -71,9 +73,9 @@ static int runtime(char path[108], bool create) {
     const char *base = "/tmp";
     int parent = directory(base, false);
     char leaf[40];
-    snprintf(leaf, sizeof(leaf), "ssh-wayremote-%lu", (unsigned long)getuid());
+    snprintf(leaf, sizeof(leaf), "plan-b-remote-%lu", (unsigned long)getuid());
     if (parent < 0) return -1;
-    if (snprintf(path, 108, "%s/%s", base, leaf) + (int)sizeof("/wayremote-0.lock") > 108) {
+    if (snprintf(path, 108, "%s/%s", base, leaf) + (int)sizeof("/plan-b-remote-0.lock") > 108) {
         close(parent); errno = ENAMETOOLONG; return -1;
     }
     if (create && mkdirat(parent, leaf, 0700) && errno != EEXIST) { close(parent); return -1; }
@@ -131,7 +133,7 @@ static int fallback_state(int dir, char line[160]) {
     if (state == WR_STARTING) return WR_STARTING;
     if (state != WR_STOPPING || !wr_get(bytes + 8)) return -1;
     char generation[33]; wr_hex(generation, bytes + 12);
-    snprintf(line, 160, "WAYREMOTE/1 stopping instance=%s pid=%u\n", generation, wr_get(bytes + 8));
+    snprintf(line, 160, "PLAN-B-REMOTE/1 stopping instance=%s pid=%u\n", generation, wr_get(bytes + 8));
     return WR_STOPPING;
 }
 static void address(struct sockaddr_un *addr, const char *runtime_path) {
@@ -168,7 +170,7 @@ static int discover(const char *path, bool ready_only, long long deadline, bool 
     int result = relay_greeting(fd, line, deadline < short_deadline ? deadline : short_deadline);
     close(fd);
     if (result) return 2;
-    if (ready_only && strncmp(line, "WAYREMOTE/1 detached ", 21) && strncmp(line, "WAYREMOTE/1 attached ", 21)) return 1;
+    if (ready_only && strncmp(line, "PLAN-B-REMOTE/1 detached ", sizeof("PLAN-B-REMOTE/1 detached ") - 1) && strncmp(line, "PLAN-B-REMOTE/1 attached ", sizeof("PLAN-B-REMOTE/1 attached ") - 1)) return 1;
     if (announce) fputs(line, stdout);
     return 0;
 }
@@ -286,7 +288,7 @@ static void daemon_run(int dir, int lock, int channel, const char *path, int arg
     unsigned char random[16];
     if (getrandom(random, sizeof(random), 0) != sizeof(random)) _exit(1);
     for (unsigned i = 0; i < sizeof(random); i++) snprintf(owner.instance + 2 * i, 3, "%02x", random[i]);
-    if (!stale(dir, "control", false) || !stale(dir, "wayremote-0", false) || !stale(dir, "wayremote-0.lock", true)) _exit(1);
+    if (!stale(dir, "control", false) || !stale(dir, "plan-b-remote-0", false) || !stale(dir, "plan-b-remote-0.lock", true)) _exit(1);
     owner.listener = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     struct sockaddr_un addr; address(&addr, path);
     if (owner.listener < 0 || bind(owner.listener, (struct sockaddr *)&addr, sizeof(addr)) || listen(owner.listener, 16)) _exit(1);
@@ -310,11 +312,11 @@ static int owner_command(int argc, char **argv, bool quiet) {
     if ((!start && argc != 1) || (start && argc > 1 && (strcmp(argv[1], "--") || argc < 3))) return 2;
     char path[108]; int dir = runtime(path, start);
     if (dir < 0) {
-        if (!start && errno == ENOENT) { puts("WAYREMOTE/1 absent"); return 0; }
+        if (!start && errno == ENOENT) { puts("PLAN-B-REMOTE/1 absent"); return 0; }
         perror("unsafe session runtime"); return 1;
     }
     int lock = safe_file(dir, "owner.lock", start);
-    if (lock < 0 && !start && errno == ENOENT) { close(dir); puts("WAYREMOTE/1 absent"); return 0; }
+    if (lock < 0 && !start && errno == ENOENT) { close(dir); puts("PLAN-B-REMOTE/1 absent"); return 0; }
     if (lock < 0) { perror("unsafe session lock"); close(dir); return 1; }
     long long deadline = milliseconds() + START_MS;
     while (flock(lock, LOCK_EX | LOCK_NB)) {
@@ -326,7 +328,7 @@ static int owner_command(int argc, char **argv, bool quiet) {
             close(lock); close(dir);
             if (!start && observed == 1) {
                 if (phase == WR_STOPPING) { fputs(fallback, stdout); return 0; }
-                if (phase == WR_STARTING) { puts("WAYREMOTE/1 starting"); return 0; }
+                if (phase == WR_STARTING) { puts("PLAN-B-REMOTE/1 starting"); return 0; }
                 fprintf(stderr, "unsafe or inconsistent session state\n"); return 1;
             }
             if (observed) fprintf(stderr, "session discovery %s\n", observed == 2 ? "unsafe or unresponsive" : "startup deadline expired");
@@ -334,7 +336,7 @@ static int owner_command(int argc, char **argv, bool quiet) {
         }
         struct timespec delay = {.tv_nsec = 10000000}; nanosleep(&delay, NULL);
     }
-    if (!start) { puts("WAYREMOTE/1 absent"); close(lock); close(dir); return 0; }
+    if (!start) { puts("PLAN-B-REMOTE/1 absent"); close(lock); close(dir); return 0; }
     if (!publish_state(dir, NULL, WR_STARTING)) { close(lock); close(dir); return WR_ERROR; }
     int channels[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, channels)) { close(lock); close(dir); return 1; }
@@ -410,7 +412,7 @@ int owner_wait_stopped(const unsigned char generation[16]) {
             long long short_deadline = milliseconds() + 100;
             int error = relay_greeting(fd, line, short_deadline < deadline ? short_deadline : deadline);
             close(fd);
-            if (!error && generation && sscanf(line, "WAYREMOTE/1 %15s instance=%32s", state, hex) == 2 &&
+            if (!error && generation && sscanf(line, "PLAN-B-REMOTE/1 %15s instance=%32s", state, hex) == 2 &&
                     ((!strcmp(state, "starting") && !strcmp(hex, "pending")) ||
                      (wr_unhex(observed, hex) && memcmp(observed, generation, 16)))) return completed(generation);
             if (error && error != WR_TIMEOUT && error != WR_ERROR) return error;

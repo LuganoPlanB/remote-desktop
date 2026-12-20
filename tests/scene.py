@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Real wl_shm/xdg-shell connections and independent committed RGB oracle."""
 import os
 from pathlib import Path
@@ -8,8 +10,8 @@ import tempfile
 import time
 import unittest
 
-BUILD = Path(os.environ['SSH_WAYREMOTE_TEST_BUILD'])
-BINARY = BUILD / 'host/ssh-wayremote-host'
+BUILD = Path(os.environ['PLAN_B_REMOTE_TEST_BUILD'])
+BINARY = BUILD / 'host/plan-b-remote-host'
 CLIENT = BUILD / 'host/scene-client'
 
 
@@ -24,9 +26,9 @@ def isolated(binary, root, *args):
 
 class Scene(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix='wayremote-scene-', dir='/tmp')
+        self.directory = tempfile.TemporaryDirectory(prefix='plan-b-remote-scene-', dir='/tmp')
         self.root = Path(self.directory.name)
-        self.env = {'XDG_RUNTIME_DIR': str(self.root), 'WAYLAND_DISPLAY': 'wayremote-0',
+        self.env = {'XDG_RUNTIME_DIR': str(self.root), 'WAYLAND_DISPLAY': 'plan-b-remote-0',
                     'PATH': '/usr/bin:/bin', 'DISPLAY': ':invalid'}
         self.processes = []
         self.host_pid = None
@@ -51,7 +53,7 @@ class Scene(unittest.TestCase):
         evidence.mkdir(exist_ok=True)
         retained = Path(tempfile.mkdtemp(prefix=self._testMethodName + '-', dir=evidence))
         shutil.copytree(self.root, retained, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns('wayremote-0', 'wayremote-0.lock'))
+                        ignore=shutil.ignore_patterns('plan-b-remote-0', 'plan-b-remote-0.lock'))
         print('retained scene evidence:', retained, flush=True)
         self.directory.cleanup()
 
@@ -63,7 +65,7 @@ class Scene(unittest.TestCase):
         self.processes.append(process)
         self.wait_for(lambda: 'READY ' in self.read_log() or process.poll() is not None)
         self.assertIsNone(process.poll(), self.read_log())
-        self.assertIn('READY wayland=wayremote-0 size=1280x720 scale=1 outputs=1', self.read_log())
+        self.assertIn('READY wayland=plan-b-remote-0 size=1280x720 scale=1 outputs=1', self.read_log())
         self.host_pid = int(self.read_log().split(' pid=')[1].splitlines()[0])
         return process
 
@@ -81,8 +83,8 @@ class Scene(unittest.TestCase):
         os.kill(self.host_pid, sig)
         self.assertEqual(process.wait(timeout=5), 0, self.read_log())
         self.host_pid = None
-        self.assertFalse((self.root / 'wayremote-0').exists())
-        self.assertFalse((self.root / 'wayremote-0.lock').exists())
+        self.assertFalse((self.root / 'plan-b-remote-0').exists())
+        self.assertFalse((self.root / 'plan-b-remote-0.lock').exists())
         self.assertIn('outputs_destroyed=1', self.read_log())
         self.assertIn('fds_before=3 fds_after=3', self.read_log())
 
@@ -140,8 +142,8 @@ class Scene(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('STOP maps=0', result.stdout)
         self.assertNotIn('READY ', result.stdout)
-        self.assertFalse((self.root / 'wayremote-0').exists())
-        self.assertFalse((self.root / 'wayremote-0.lock').exists())
+        self.assertFalse((self.root / 'plan-b-remote-0').exists())
+        self.assertFalse((self.root / 'plan-b-remote-0.lock').exists())
 
     def test_sigint_teardown_and_private_socket_collision(self):
         process = self.start()
@@ -149,7 +151,7 @@ class Scene(unittest.TestCase):
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 1)
         self.assertNotIn('READY ', result.stdout)
-        self.assertTrue((self.root / 'wayremote-0').is_socket())
+        self.assertTrue((self.root / 'plan-b-remote-0').is_socket())
         self.stop(process, signal.SIGINT)
 
     def test_output_unplug(self):
@@ -172,7 +174,7 @@ class Scene(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('STOP maps=0', result.stdout)
         self.assertNotIn('READY ', result.stdout)
-        self.assertFalse((self.root / 'wayremote-0').exists())
+        self.assertFalse((self.root / 'plan-b-remote-0').exists())
 
     def test_rejects_nonprivate_runtime(self):
         self.root.chmod(0o755)
@@ -181,7 +183,7 @@ class Scene(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('private owner-only XDG_RUNTIME_DIR', result.stderr)
         self.assertNotIn('READY ', result.stdout)
-        self.assertFalse((self.root / 'wayremote-0').exists())
+        self.assertFalse((self.root / 'plan-b-remote-0').exists())
 
 
 if __name__ == '__main__':

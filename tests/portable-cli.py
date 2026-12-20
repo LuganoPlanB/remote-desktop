@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Run the packaged console client with real OpenSSH against a loopback protocol fixture."""
 import base64
 import hashlib
@@ -65,7 +67,9 @@ class PortableCLI(unittest.TestCase):
             self.assertEqual(struct.unpack_from('<4sH', image, pe), (b'PE\0\0', cpu))
             self.assertEqual(struct.unpack_from('<H', image, pe+24+68)[0], 3)  # Windows CUI
         self.assertIn(b'--ssh-config', self.cli('--help'))
-        self.assertEqual(self.cli('--version').decode().split()[1], VERSION)
+        version = self.cli('--version').decode()
+        self.assertEqual(version.split()[:2], ['plan-b-remote', VERSION])
+        self.assertIn('GPLv3+', version)
         info = json.loads(self.cli('--payload-info'))
         self.assertEqual(info['sha256'], hashlib.sha256(HOST.read_bytes()).hexdigest())
         xwl = json.loads((ROOT / 'tools/xwayland.json').read_text())
@@ -120,26 +124,26 @@ class PortableCLI(unittest.TestCase):
         channel.settimeout(15)
         stream = channel.makefile('rb')
         self.addCleanup(stream.close)
-        channel.sendall(b'SWRBOOT/1 Linux x86_64\n')
+        channel.sendall(b'PBRBOOT/1 Linux x86_64\n')
         host = HOST.read_bytes()
-        header = f'SWRPAYLOAD/1 {hashlib.sha256(host).hexdigest()} {len(host)}\n'
+        header = f'PBRPAYLOAD/1 {hashlib.sha256(host).hexdigest()} {len(host)}\n'
         self.assertEqual(stream.readline(), header.encode())
         if args:
-            channel.sendall(b'SWRBOOT/1 upload\n')
+            channel.sendall(b'PBRBOOT/1 upload\n')
             self.assertEqual(stream.read(len(host)), host)
         else:
-            channel.sendall(b'SWRBOOT/1 cached\n')
-        channel.sendall(b'SWRBOOT/1 staged\n')
-        self.assertEqual(stream.readline(), f'SWRARGS/1 {verb} {len(args)}\n'.encode())
+            channel.sendall(b'PBRBOOT/1 cached\n')
+        channel.sendall(b'PBRBOOT/1 staged\n')
+        self.assertEqual(stream.readline(), f'PBRARGS/1 {verb} {len(args)}\n'.encode())
         for arg in args:
             raw = arg.encode()
             self.assertEqual(stream.readline(), str(len(raw)).encode() + b' ' + base64.b64encode(raw) + b'\n')
         if args == ('foot',):
-            channel.sendall(b'SWRBOOT/1 foot\n')
+            channel.sendall(b'PBRBOOT/1 foot\n')
             magic, digest, size, manifest = stream.readline().split()
-            self.assertEqual(magic, b'SWRFOOT/1')
+            self.assertEqual(magic, b'PBRFOOT/1')
             self.assertTrue(0 < int(size) <= 16777216)
-            channel.sendall(b'SWRBOOT/1 foot-upload\n')
+            channel.sendall(b'PBRBOOT/1 foot-upload\n')
             data = stream.read(int(size))
             self.assertEqual(hashlib.sha256(data).hexdigest().encode(), digest)
             with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
@@ -147,7 +151,7 @@ class PortableCLI(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(sums).hexdigest().encode(), manifest)
                 self.assertIn(b'  foot\n', sums)
                 self.assertIn(b'  fonts/DejaVuSansMono.ttf\n', sums)
-        channel.sendall(b'SWRBOOT/1 run\n')
+        channel.sendall(b'PBRBOOT/1 run\n')
         return child, channel, stream
 
     def test_ssh_upload_and_literal_arguments(self):
@@ -168,7 +172,7 @@ class PortableCLI(unittest.TestCase):
 
     def test_cached_viewer_and_connection_loss(self):
         child, channel, stream = self.session('attach')
-        channel.sendall(b'WAYREMOTE/1 attached instance=' + b'01'*16 + b' lease=' + b'02'*16 + b'\n')
+        channel.sendall(b'PLAN-B-REMOTE/1 attached instance=' + b'01'*16 + b' lease=' + b'02'*16 + b'\n')
         # The SDL viewer sends a leased ping only after opening its window.
         for _ in range(32):
             # SDL may report initial pointer motion before the first ping.

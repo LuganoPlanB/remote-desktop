@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Validate the host independently and generate a self-contained zlib payload."""
 import hashlib
 import json
@@ -40,7 +42,7 @@ def generate(binary, output, terminal):
             raise ValueError('payload must have no ELF interpreter or dynamic dependencies')
         version = subprocess.check_output([binary.resolve(), '--version'], text=True, timeout=10).strip()
     release = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
-    if (not version.startswith('ssh-wayremote-host wlroots=0.20.3 ') or
+    if (not version.startswith('plan-b-remote-host wlroots=0.20.3 ') or
             'version=' + release not in version.split()):
         raise ValueError('host version mismatch')
     xwl = json.loads(Path(__file__).with_name('xwayland.json').read_text())

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build a static Linux x86-64 foot using the verified host's Dyne musl inputs."""
 import argparse
 import gzip

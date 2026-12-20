@@ -1,5 +1,7 @@
-#ifndef WAYREMOTE_MENU_H
-#define WAYREMOTE_MENU_H
+/* Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef PLAN_B_REMOTE_MENU_H
+#define PLAN_B_REMOTE_MENU_H
 struct wlr_scene_tree;
 struct wlr_scene_buffer;
 enum menu_action { MENU_NONE, MENU_MOVE, MENU_RESIZE, MENU_CLOSE };

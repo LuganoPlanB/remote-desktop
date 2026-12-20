@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan-B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Observe clean/forced owner exit and owned child cleanup in private namespaces."""
 import json
 import os
@@ -82,8 +84,8 @@ class Signals(unittest.TestCase):
         self.pids.remove(pid)
         self.assertEqual(os.waitstatus_to_exitcode(result), status)
         self.assertFalse((self.path / 'control').exists())
-        self.assertFalse((self.path / 'wayremote-0').exists())
-        self.assertFalse((self.path / 'wayremote-0.lock').exists())
+        self.assertFalse((self.path / 'plan-b-remote-0').exists())
+        self.assertFalse((self.path / 'plan-b-remote-0.lock').exists())
         self.assertIn('absent', self.run_host('status').stdout)
         for app in apps:
             self.assertFalse(Path(f'/proc/{app}').exists(), f'child not reaped: {app}')
@@ -252,7 +254,7 @@ from pathlib import Path
 binary = sys.argv[1]
 version = subprocess.run([binary, '--version'], capture_output=True, text=True, timeout=3)
 start = subprocess.run([binary, 'start', '--', '/bin/sleep', '600'], capture_output=True, text=True, timeout=5)
-runtime = Path('/tmp') / ('ssh-wayremote-' + str(os.getuid()))
+runtime = Path('/tmp') / ('plan-b-remote-' + str(os.getuid()))
 log = (runtime / 'owner.log').read_text()
 status = subprocess.run([binary, 'status'], capture_output=True, text=True, timeout=3)
 foreground_runtime = Path('/tmp/foreground'); foreground_runtime.mkdir(mode=0o700)
