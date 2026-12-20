@@ -118,3 +118,7 @@ tools/native-build.py
 tools/package-client.py
 tools/sources.json
 tools/toolchain.json
+host/embedded-xwayland.c
+host/embedded-xwayland.h
+tools/xwayland.json
+notices/xwayland-COPYING

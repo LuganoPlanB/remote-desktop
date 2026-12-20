@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLCHAIN = json.loads((ROOT / 'tools/toolchain.json').read_text())
@@ -80,6 +81,32 @@ def sources(cache, dest, offline):
     return result
 
 
+def xwayland_payload(target, cache, offline, build):
+    """Pin one compressed XLibre executable inside the matching host."""
+    release = json.loads((ROOT / 'tools/xwayland.json').read_text())
+    row = release['targets'][target]
+    binary = cache / row['file']
+    if not binary.exists():
+        if offline:
+            raise RuntimeError(f'offline Xwayland missing: {binary}')
+        url = f"https://github.com/dyne/xwayland/releases/download/v{release['version']}/{binary.name}"
+        fetch_archive(binary, url, row['sha256'])
+    data = binary.read_bytes()
+    if hashlib.sha256(data).hexdigest() != row['sha256']:
+        raise RuntimeError(f'Xwayland digest mismatch: {binary}')
+    compressed = zlib.compress(data, 9)
+    header = build / 'target/include/xwayland-payload.h'
+    header.parent.mkdir(parents=True, exist_ok=True)
+    # Generate a private header only for the host translation unit.
+    content = (f'#define XWAYLAND_VERSION "{release["version"]}"\n'
+               f'#define XWAYLAND_SIZE {len(data)}UL\n'
+               'static const unsigned char xwayland_z[] = {\n' +
+               ',\n'.join(','.join(map(str, compressed[i:i+32]))
+                           for i in range(0, len(compressed), 32)) + '\n};\n')
+    if not header.exists() or header.read_text() != content:
+        header.write_text(content)
+
+
 def write_json(path, value):
     with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as output:
         temporary = Path(output.name)
@@ -143,7 +170,7 @@ def main():
     build = args.build_dir.resolve()
     build.mkdir(parents=True, exist_ok=True)
     inputs = {name: hashlib.sha256((ROOT / 'tools' / name).read_bytes()).hexdigest()
-              for name in ['native-build.py', 'download.py', 'sources.json', 'musl.ini.in', 'toolchain.json']}
+              for name in ['native-build.py', 'download.py', 'xwayland.json', 'sources.json', 'musl.ini.in', 'toolchain.json']}
     for tool in ['cc', 'ccache', 'meson', 'ninja', 'pkg-config', 'make']:
         resolved = shutil.which(tool)
         inputs['tool:' + tool] = {'path': resolved, 'sha256':
@@ -161,8 +188,9 @@ def main():
                   compiler_sha256=pin['compiler_sha256'], tree_sha256=pin['tree_sha256'])
     admit_build(build, inputs)
     src = sources(args.source_cache.resolve(), build / 'sources', args.offline)
+    xwayland_payload(args.target, args.source_cache.resolve(), args.offline, build)
     if args.verify_sources:
-        print(f'PASS source digests: {len(src)}')
+        print(f'PASS source digests: {len(src)+1}')
         return
     if (hashlib.sha256(compiler.read_bytes()).hexdigest() != pin['compiler_sha256'] or
             tree_digest(root) != pin['tree_sha256']):
@@ -256,8 +284,7 @@ def main():
         record_configuration(zlib_command, zlib, ['Makefile'])
     run(['make', '-j' + jobs], zlib, env)
     run(['make', 'install'], zlib, env)
-    # Xwayland is a host runtime executable, never linked or bundled. These
-    # pinned libraries provide only wlroots' static X11 window manager.
+    # These libraries provide the X11 window manager. The server is a separate ELF.
     def autotools(name, options=()):
         out = build / (name + '-target')
         command = [src[name] / 'configure', '--host=' + triple,

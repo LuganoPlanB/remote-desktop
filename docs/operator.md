@@ -201,27 +201,31 @@ they do not establish survival on a host that reaps user processes.
 
 ## X11 applications
 
-X11 support is enabled by default. Install your distribution's Xwayland package
-(version 21.1 or later, including its xkbcomp/keymap runtime dependencies) on the
-remote host before creating the desktop. On minimal Ubuntu
-24.04 hosts, include `libegl1` and `libegl-mesa0` so Xwayland can probe EGL
-even when the compositor uses software rendering. The static payload
-contains the X11 window manager, while the host supplies the server executable.
+X11 support is enabled by default. All clients deploy a host containing
+[Dyne Xwayland](https://github.com/dyne/xwayland/releases/tag/v0.1.0).
+If no installed executable is found, the host unpacks this static XLibre
+build into a sealed Linux memory file. This requires access to `/proc/self/fd`
+and permission to execute a memfd. No additional SSH transfer or persistent
+installation is needed. The fallback uses software rendering and built-in
+bitmap fonts. Its keyboard map defaults to US if system XKB tools are missing.
+Install the X11 applications you want to use on the remote machine.
+
 Each desktop reserves its own display and starts Xwayland lazily on the first
 X11 connection. Apps receive that display alongside the private Wayland socket;
 inherited DISPLAY, XAUTHORITY and WAYLAND_SOCKET values are cleared.
 
 The host looks for `Xwayland` on the SSH login PATH first, then in
 `~/.local/bin` and common system directories. An explicit `WLR_XWAYLAND`
-overrides discovery. Neither a shell startup file nor SSH X11 forwarding
+overrides discovery and suppresses the fallback even when invalid. Neither a shell startup file nor SSH X11 forwarding
 is needed. Inside Foot, check the session with
 
 ```sh
 printf 'Wayland=%s X11=%s\n' "$WAYLAND_DISPLAY" "$DISPLAY"
-grep '^XWAYLAND ' "$XDG_RUNTIME_DIR/owner.log" | tail -1
+grep '^XWAYLAND ' "$XDG_RUNTIME_DIR/owner.log"
 xeyes
 ```
 
+The log shows `XWAYLAND embedded version=...` when using the fallback.
 An empty `DISPLAY` means the shell has no X11 destination. Check the log for
 disabled support, a missing executable or a failed display reservation.
 If the log shows a display but the shell has a different or empty value,
@@ -250,7 +254,7 @@ This works with normal SSH deployment without forwarding environment variables.
 Use `1` or remove the file to restore the default. `SSH_WAYREMOTE_XWAYLAND=0` or
 `1` in the host process environment overrides the file. Changes apply when a new
 desktop is created; stop an existing desktop first. `WLR_XWAYLAND` can select an
-alternate executable path. Missing or disabled Xwayland leaves DISPLAY unset
+alternate executable path. Unavailable or disabled Xwayland leaves DISPLAY unset
 and native Wayland apps working. An installed server that fails to start is
 reported in the owner log and cannot provide X11 apps; the Wayland desktop
 continues running. The compositor uses SHM software rendering and needs no GPU.

@@ -223,6 +223,17 @@ class Dependencies(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'digest mismatch'):
                 builder.sources(cache, Path(directory) / 'src', True)
 
+    def test_xwayland_missing_and_corrupt_cache(self):
+        pin = json.loads((ROOT / 'tools/xwayland.json').read_text())
+        with tempfile.TemporaryDirectory() as name:
+            cache = Path(name)
+            with self.assertRaisesRegex(RuntimeError, 'offline Xwayland missing'):
+                builder.xwayland_payload('arm_hf', cache, True, cache)
+            (cache / pin['targets']['arm_hf']['file']).write_bytes(b'wrong')
+            with self.assertRaisesRegex(RuntimeError, 'Xwayland digest mismatch'):
+                builder.xwayland_payload('arm_hf', cache, True, cache)
+            self.assertFalse((cache / 'target').exists())
+
     def test_offline_missing_source_rejected(self):
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             with self.assertRaisesRegex(RuntimeError, 'offline source missing'):

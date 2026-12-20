@@ -281,6 +281,11 @@ def reconnect(build=None, group='reconnect'):
         module = importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         runtime = module.prepare(build)
     mounts = ['--ro-bind', '/etc/fonts', '/etc/fonts']
+    if group == 'docs':
+        for path in ('/usr/bin/Xwayland', '/usr/local/bin/Xwayland', '/usr/libexec/Xwayland',
+                     '/usr/lib/xorg/Xwayland'):
+            if Path(path).exists():
+                mounts += ['--ro-bind', '/dev/null', path]
     if runtime:
         mounts += ['--ro-bind', str(runtime / 'usr'), '/foot']
     return bounded(['bwrap', '--unshare-all', '--die-with-parent', '--new-session',

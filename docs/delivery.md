@@ -7,7 +7,8 @@ payload before linking even if timestamps are preserved or an older host is
 selected. Missing or dynamic host binaries fail the build.
 
 `ssh-wayremote --payload-info` prints OS, CPU, protocol, version, original and
-compressed sizes, host and terminal archive SHA-256 digests and host dependency versions as JSON without opening
+compressed sizes, SHA-256 digests for the host, terminal archive and embedded
+Xwayland, and host dependency versions as JSON without opening
 a window. `--extract-host NEW_PATH [OS CPU]` verifies decompression, size, SHA-256
 and ELF identity before creating a private executable. Existing paths are never
 overwritten. The embedded payload only supports `linux x86_64`. Other targets fail before any
@@ -25,7 +26,9 @@ Dependency sources can be reconstructed from the pinned source manifest with
 
 ## Standalone hosts
 
-The release includes four uncompressed, statically linked Linux executables.
+The release includes four statically linked Linux executables. Each contains
+the matching Dyne Xwayland binary. The host prefers an installed Xwayland
+and uses the embedded copy when missing. See [X11 applications](operator.md#x11-applications).
 The `x86_64` file is identical to the one extracted by the viewer.
 The `arm_hf`, `arm_64` and `riscv_64` files are for manual deployment.
 Linux, Windows and macOS clients automatically deploy to Linux x86-64 hosts.

@@ -29,10 +29,10 @@ See [BUILD.md](BUILD.md) to build from source.
 The host needs OpenSSH, GNU utilities, `flock` and a UTF-8 login locale.
 The client prefers the remote `foot`. If it is missing, the client uploads
 a static copy with DejaVu Sans Mono on first use. Unpacking needs GNU `tar`
-and `gzip`. No remote build, GPU or existing desktop is needed. For X11 apps
-such as `xeyes`, install Xwayland on the remote host before creating the desktop.
-Foot and its shell inherit the private `DISPLAY` automatically. Native Wayland
-applications work without Xwayland. See “X11 applications” in the
+and `gzip`. No remote build, GPU or existing desktop is needed. Every host includes
+[Dyne Xwayland](https://github.com/dyne/xwayland) for X11 applications.
+An installed Xwayland takes precedence. Run an installed app such as `xeyes`
+from Foot and it inherits the desktop's private `DISPLAY`. See “X11 applications” in the
 [operator guide](docs/operator.md).
 
 Your host must retain user processes and `/tmp/ssh-wayremote-UID` after the last
@@ -86,7 +86,7 @@ buttons and wheel. The viewer draws the native pointer locally, so moving over
 unchanged content sends no desktop pixels back. When scrolling, the host reuses
 matching rows from the last acknowledged image and sends the exposed bands.
 The viewer preserves aspect ratio at different window sizes and display
-scales. X11 apps use optional host Xwayland.
+scales. X11 apps use installed or embedded Xwayland.
 
 | Action | Control inside the viewer |
 | --- | --- |

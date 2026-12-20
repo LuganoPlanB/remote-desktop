@@ -41,6 +41,12 @@ class Payload(unittest.TestCase):
         self.assertEqual(run(CLIENT, '--version').stdout.decode().split()[1], version)
         self.assertIn('version=' + version, run(HOST, '--version').stdout.decode().split())
         self.assertEqual(info['size'], HOST.stat().st_size)
+        release = json.loads((ROOT / 'tools/xwayland.json').read_text())
+        xwl = release['targets']['x86_64']
+        self.assertEqual(info['xwayland_version'], release['version'])
+        self.assertEqual(info['xwayland_sha256'], xwl['sha256'])
+        server = (ROOT / 'source-cache' / xwl['file']).read_bytes()
+        self.assertTrue(zlib.compress(server, 9) in HOST.read_bytes())
         terminal=(BUILD/'foot.tar.gz').read_bytes()
         self.assertEqual(info['foot_sha256'], hashlib.sha256(terminal).hexdigest())
         self.assertEqual((CLIENT.parent/'delivery/foot.tar.gz').read_bytes(),terminal)

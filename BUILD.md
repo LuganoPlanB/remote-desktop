@@ -152,9 +152,18 @@ No libinput, GBM, Vulkan or GL libraries are needed. Xwayland support is enabled
 with pinned static Xau, XCB and xcb-util-wm archives. The build uses XLibre's
 mirrors of the X11 protocol headers (`xorgproto`) and libXau at pinned commits,
 built with Meson. XCB uses the release archives with generated configure scripts.
-The host runs no Xorg server. The generated xwayland.pc describes the listenfd
-runtime contract (Xwayland >=21.1), without linking or bundling a server.
-The xwayland check requires Xwayland, xkbcomp, libX11 development files,
+The generated xwayland.pc describes the listenfd contract for wlroots.
+Each host embeds the matching [Dyne Xwayland v0.1.0](https://github.com/dyne/xwayland/releases/tag/v0.1.0)
+static executable from the XLibre port. `tools/xwayland.json` pins the exact
+bytes for each target. The build downloads only the selected target with
+aria2 and checks its SHA-256 before compressing it into the host. Populate
+the offline cache with `tools/build-host --verify-sources --target TARGET
+--build-dir build/verification-TARGET` for each desired target.
+Release checks verify the compressed bytes and run the matching Xwayland
+version probe natively or under QEMU.
+
+The xwayland check uses the pinned executable as an installed fixture and
+also tests a system with no executable or XKB tools. It requires libX11 development files,
 Foot with a usable font and xeyes (Debian/Ubuntu package `x11-apps`).
 For an extracted runtime, set SSH_WAYREMOTE_X11_RUNTIME to its usr directory.
 It executes under a private PID namespace and private /tmp, including real
