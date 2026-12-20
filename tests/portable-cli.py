@@ -66,8 +66,11 @@ class PortableCLI(unittest.TestCase):
             self.assertEqual(struct.unpack_from('<H', image, pe+24+68)[0], 3)  # Windows CUI
         self.assertIn(b'--ssh-config', self.cli('--help'))
         self.assertEqual(self.cli('--version').decode().split()[1], VERSION)
-        self.assertEqual(json.loads(self.cli('--payload-info'))['sha256'],
-                         hashlib.sha256(HOST.read_bytes()).hexdigest())
+        info = json.loads(self.cli('--payload-info'))
+        self.assertEqual(info['sha256'], hashlib.sha256(HOST.read_bytes()).hexdigest())
+        xwl = json.loads((ROOT / 'tools/xwayland.json').read_text())
+        self.assertEqual(info['xwayland_version'], xwl['version'])
+        self.assertEqual(info['xwayland_sha256'], xwl['targets']['x86_64']['sha256'])
         target = 'host with spaces 雪'
         self.cli('--extract-host', target)
         self.assertEqual((self.work / target).read_bytes(), HOST.read_bytes())

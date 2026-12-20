@@ -368,7 +368,7 @@ static int owner_command(int argc, char **argv, bool quiet) {
         /* Discovery is authoritative, never a PID file. */
         if (!discover(path, true, deadline, !quiet)) {
             if (response == DESKTOP_NO_XWAYLAND)
-                fprintf(stderr, "X11 unavailable (Xwayland executable not found). Install Xwayland on the remote host and start a new desktop.\n");
+                fprintf(stderr, "X11 unavailable (Xwayland executable not found). Check WLR_XWAYLAND and the owner log before starting a new desktop.\n");
             else if (response == DESKTOP_NO_XDISPLAY)
                 fprintf(stderr, "X11 unavailable (cannot reserve a display). Check %s/owner.log on the remote host.\n", path);
             return 0;

@@ -1,5 +1,6 @@
 """Real host Xwayland, mixed windows and optional-runtime behavior in Bubblewrap."""
 import os
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,9 +18,17 @@ class Xwayland(windows.Windows):
 
     @classmethod
     def setUpClass(cls):
-        cls.runtime = Path(os.environ.get('SSH_WAYREMOTE_X11_RUNTIME', '/usr')).resolve()
-        if not (cls.runtime / 'bin/Xwayland').exists():
-            raise RuntimeError('Xwayland required: install it or set SSH_WAYREMOTE_X11_RUNTIME to an extracted /usr')
+        # Use the pinned server as an installed executable for precedence tests.
+        root = Path(__file__).resolve().parents[1]
+        pins = json.loads((root / 'tools/xwayland.json').read_text())
+        cls.runtime = windows.BUILD / 'installed-xwayland'
+        if 'SSH_WAYREMOTE_X11_RUNTIME' in os.environ:
+            cls.runtime = Path(os.environ['SSH_WAYREMOTE_X11_RUNTIME']).resolve()
+        else:
+            (cls.runtime / 'bin').mkdir(parents=True, exist_ok=True)
+            server = cls.runtime / 'bin/Xwayland'
+            shutil.copyfile(root / 'source-cache' / pins['targets']['x86_64']['file'], server)
+            server.chmod(0o755)
         cls.fixture = windows.BUILD / 'x11-client'
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
                         str(Path(__file__).with_name('x11-client.c')), '-lX11', '-o', str(cls.fixture)], check=True)
@@ -28,6 +37,7 @@ class Xwayland(windows.Windows):
         return [shutil.which('bwrap'), '--unshare-user', '--unshare-ipc', '--unshare-net', '--unshare-uts',
                 '--die-with-parent', '--new-session', '--ro-bind', '/usr', '/usr',
                 '--ro-bind', '/etc', '/etc',
+                *getattr(self, 'masks', []),
                 '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
                 '--symlink', 'usr/bin', '/bin', '--ro-bind', str(self.runtime), '/xrt',
                 '--ro-bind', str(windows.BINARY), '/host', '--ro-bind', str(windows.CLIENT), '/fixture',
@@ -53,6 +63,26 @@ class Xwayland(windows.Windows):
             return bool(files) and files[-1].read_bytes()[len(windows.HEADER)+(y*1280+x)*3:len(windows.HEADER)+(y*1280+x)*3+3] == bytes.fromhex(color)
         self.wait_for(matches)
 
+    def test_embedded_without_system_server_or_keyboard_tools(self):
+        self.env['PATH'] = '/usr/bin:/bin'
+        self.masks = ['--tmpfs', '/usr/share/X11/xkb']
+        for path in ('/usr/bin/Xwayland', '/usr/local/bin/Xwayland', '/usr/bin/xkbcomp',
+                     '/usr/libexec/Xwayland', '/usr/lib/xorg/Xwayland'):
+            if Path(path).exists():
+                self.masks += ['--ro-bind', '/dev/null', path]
+        process = self.start()
+        self.assertIn('XWAYLAND embedded version=', self.read_log())
+        self.assertNotIn('ADOPT', self.read_log())
+        self.xspawn()
+        self.pixel(80, 90, 'cc2200')
+        self.command('key', 30, 1)
+        self.command('key', 30, 0)
+        self.wait_for(lambda: 'KEY 38 0' in self.app_log('x'))
+        self.command('spawn', '/usr/bin/xeyes')
+        self.wait_for(lambda: 'FOCUS title=xeyes' in self.read_log())
+        self.stop(process)
+        self.assertIn('remaining=0', self.read_log())
+
     def test_xeyes_from_foot_with_restricted_ssh_path(self):
         # A non-interactive SSH login can omit ~/.local/bin from PATH.
         local = self.root / '.local/bin'
@@ -66,6 +96,7 @@ class Xwayland(windows.Windows):
             (tools / name).symlink_to('/usr/bin/' + name)
         self.env.update(PATH=str(tools), LC_ALL='C.UTF-8')
         process = self.start('--', '/usr/bin/foot', '--config=/dev/null', '/bin/sh', '-i')
+        self.assertNotIn('XWAYLAND embedded', self.read_log())
         self.assertIn('XWAYLAND lazy display=:', self.read_log())
         self.wait_for(lambda: 'MAP count=1' in self.read_log())
         for key in (45, 18, 21, 18, 31, 28):  # xeyes, Enter
@@ -76,6 +107,7 @@ class Xwayland(windows.Windows):
 
     def test_mixed_focus_input_move_resize_popup_and_cleanup(self):
         process=self.start()
+        self.assertNotIn('XWAYLAND embedded', self.read_log())
         self.assertIn('XWAYLAND lazy display=:',self.read_log())
         self.assertNotIn('ADOPT',self.read_log()) # no process until first X connection
         self.xspawn()

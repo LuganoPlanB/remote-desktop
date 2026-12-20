@@ -27,7 +27,7 @@ paths += (ROOT / 'tools/release-sources.txt').read_text().splitlines()
 for relative in paths:
     if relative.startswith('notices/'):
         shutil.copyfile(ROOT / relative, delivery / relative)
-for name in ['sources.json', 'foot-sources.json', 'toolchain.json', 'musl.ini.in']:
+for name in ['sources.json', 'xwayland.json', 'foot-sources.json', 'toolchain.json', 'musl.ini.in']:
     shutil.copyfile(ROOT / 'tools' / name, delivery / name)
 shutil.copyfile(build / 'build-inputs.json', delivery / 'build-inputs.json')
 inventory['client_sha256'] = hashlib.sha256(client.read_bytes()).hexdigest()

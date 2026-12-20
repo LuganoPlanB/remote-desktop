@@ -31,6 +31,8 @@ terminal stops the remote desktop.
 
 The embedded compositor runs on a Linux x86-64 SSH server with a POSIX
 shell, GNU core utilities, `flock` and writable shared memory. If foot is
-missing, the client uploads it with a font. First use needs GNU `tar` and `gzip`. X11 applications also require Xwayland on that server.
+missing, the client uploads it with a font. First use needs GNU `tar` and `gzip`.
+The embedded Linux host includes a static Xwayland fallback for X11 apps.
+Install the applications themselves on the remote machine.
 Use the same release and host digest when resuming from another machine.
 Keep the source and notices with the executable when redistributing it.

@@ -20,6 +20,7 @@
 #include <xkbcommon/xkbcommon.h>
 #include <zlib.h>
 #include "cursor.h"
+#include "embedded-xwayland.h"
 #include "us-keymap.h"
 #include "desktop.h"
 #include "owner.h"
@@ -222,7 +223,7 @@ int main(int argc, char **argv) {
         puts("usage: ssh-wayremote-host [connect|start [-- PROGRAM ARG...]|attach|status|exec -- PROGRAM ARG...|stop|--version|--self-test|--help|--desktop [OPTIONS]]");
         return 0;
     }
-    printf("ssh-wayremote-host wlroots=%s wayland=%s pixman=%s zlib=%s xkbcommon=%s version=%s\n",
-        WLR_VERSION_STR, WAYLAND_VERSION, pixman_version_string(), zlibVersion(), XKB_VERSION, WR_VERSION);
+    printf("ssh-wayremote-host wlroots=%s wayland=%s pixman=%s zlib=%s xkbcommon=%s xwayland=%s version=%s\n",
+        WLR_VERSION_STR, WAYLAND_VERSION, pixman_version_string(), zlibVersion(), XKB_VERSION, embedded_xwayland_version(), WR_VERSION);
     return argc == 2 && strcmp(argv[1], "--self-test") == 0 ? self_test() : 0;
 }

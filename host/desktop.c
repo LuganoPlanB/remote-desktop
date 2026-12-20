@@ -3,6 +3,7 @@
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
 #include "desktop.h"
+#include "embedded-xwayland.h"
 #include "menu.h"
 #include "apps.h"
 #include "capture.h"
@@ -922,6 +923,7 @@ static int xwayland_enabled(void) {
     return valid ? setting - '0' : -1;
 }
 int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
+    int xwayland_fd = -1;
     int baseline_fds = count_fds();
     struct desktop desktop = {.control_fd = -1, .hooks = hooks, .startup_status = DESKTOP_READY};
     capture_init(&desktop.capture, WIDTH, HEIGHT);
@@ -1009,6 +1011,13 @@ int desktop_run(int argc, char **argv, const struct desktop_hooks *hooks) {
         /* wlroots checks its compiled fallback; WLR_XWAYLAND may select a
          * host binary. Failure reserves no DISPLAY and never blocks Wayland. */
         char *executable = xwayland_executable();
+        if (!executable && !getenv("WLR_XWAYLAND")) {
+            xwayland_fd = embedded_xwayland_open(&executable);
+            if (xwayland_fd >= 0)
+                printf("XWAYLAND embedded version=%s\n", embedded_xwayland_version());
+            else
+                perror("embedded Xwayland unavailable");
+        }
         if (executable && setenv("WLR_XWAYLAND", executable, 1) == 0)
             desktop.xwayland = wlr_xwayland_create(desktop.display, compositor, true);
         if (!desktop.xwayland)
@@ -1055,6 +1064,10 @@ cleanup:
         wl_list_remove(&desktop.new_xsurface.link);
         wlr_xwayland_destroy(desktop.xwayland);
         desktop.apps.external_child = NULL;
+    }
+    if (xwayland_fd >= 0) {
+        unsetenv("WLR_XWAYLAND");
+        close(xwayland_fd);
     }
     if (desktop.display) wl_display_destroy_clients(desktop.display);
     if (desktop.apps_ready && !apps_finish(&desktop.apps)) desktop.failed = true;

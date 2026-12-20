@@ -1,0 +1,21 @@
+{
+  "version": "0.1.0",
+  "targets": {
+    "x86_64": {
+      "file": "xwayland-v0.1.0-linux-x86_64",
+      "sha256": "88c0be616b6cb0db7b54b739a7a77c9aed300995d492d916a104cc9ea194f925"
+    },
+    "arm_hf": {
+      "file": "xwayland-v0.1.0-linux-arm_hf",
+      "sha256": "707caa87de96d7a7640db29e11fda1a77bdcb0eecb6f7d8ba7c0520d47fe0b74"
+    },
+    "arm_64": {
+      "file": "xwayland-v0.1.0-linux-arm_64",
+      "sha256": "7eac962d3dd14d7e4836a71335d2f14a002986a529a5aca2f53edb825451e6df"
+    },
+    "riscv_64": {
+      "file": "xwayland-v0.1.0-linux-riscv_64",
+      "sha256": "22c86009f0e58a15a4a8fdf3d654a51a79420f15291bf1cc9a5d01b90ca80d1b"
+    }
+  }
+}

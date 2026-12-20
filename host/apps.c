@@ -174,6 +174,8 @@ int apps_spawn(struct app_manager *manager, char *const argv[], pid_t *pid) {
     size_t used=0;
     for (size_t i=0;i<variables;i++) if (strncmp(environ[i],"XDG_RUNTIME_DIR=",16) &&
         strncmp(environ[i],"WAYLAND_DISPLAY=",16) && strncmp(environ[i],"WAYLAND_SOCKET=",15) &&
+        /* WLR_XWAYLAND can name a host-only close-on-exec descriptor. */
+        strncmp(environ[i],"WLR_XWAYLAND=/proc/self/fd/",sizeof("WLR_XWAYLAND=/proc/self/fd/")-1) &&
         strncmp(environ[i],"DISPLAY=",8) && strncmp(environ[i],"XAUTHORITY=",11)) environment[used++]=environ[i];
     environment[used++]=runtime;environment[used++]="WAYLAND_DISPLAY=wayremote-0";
     if (xdisplay) environment[used++]=xdisplay;

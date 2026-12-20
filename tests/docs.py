@@ -126,6 +126,10 @@ class Docs(unittest.TestCase):
             x.motion(1083,250);x.button(1,0)
             f.wait(lambda:pixel(1030,270)=='242424')
             f.image('resized',1280,720)
+            # Real SSH, a fresh home, the bundled Foot shell and no system Xwayland.
+            self.assertIn('XWAYLAND embedded version=', (f.path/'owner.log').read_text())
+            f.type('/usr/bin/xeyes\n')
+            f.wait(lambda: 'FOCUS title=xeyes' in (f.path/'owner.log').read_text())
             (f.evidence/'first.log').write_bytes((f.path/'owner.log').read_bytes())
             viewer.Viewer.shortcut(f,'D');f.finish(p);f.logout()
             self.assertEqual(f.cli('stop','fixture').returncode,0)

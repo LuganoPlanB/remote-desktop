@@ -8,6 +8,8 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 # ELF class, e_machine, user-mode emulator. arm_hf also requires EF_ARM_ABI_FLOAT_HARD.
@@ -34,6 +36,26 @@ def verify(host, target, version):
     identity = subprocess.check_output([*runner, host, '--version'], text=True, timeout=30)
     if not identity.startswith('ssh-wayremote-host ') or 'version=' + version not in identity.split():
         raise ValueError('host version mismatch')
+    # Compare against the exact release bytes from the build's pinned cache.
+    xwl = json.loads((ROOT / 'tools/xwayland.json').read_text())
+    row = xwl['targets'][target]
+    server = (ROOT / 'source-cache' / row['file']).read_bytes()
+    if (hashlib.sha256(server).hexdigest() != row['sha256'] or
+            zlib.compress(server, 9) not in data or
+            'xwayland=' + xwl['version'] not in identity.split()):
+        raise ValueError('embedded Xwayland mismatch')
+    with tempfile.TemporaryDirectory(dir=host.parent) as tmp:
+        executable = Path(tmp) / 'Xwayland'
+        executable.write_bytes(server)
+        executable.chmod(0o700)
+        headers = subprocess.check_output(['readelf', '-l', '-d', executable], text=True)
+        if 'INTERP' in headers or '(NEEDED)' in headers:
+            raise ValueError('Xwayland must be statically linked')
+        banner = subprocess.check_output([*runner, executable, '-version'], stderr=subprocess.STDOUT,
+                                         text=True, timeout=30)
+        if not banner.startswith('Dyne Xwayland ' + xwl['version'] + ' (XLibre '):
+            raise ValueError('unexpected Xwayland version')
+        print(banner.strip(), flush=True)
     result = subprocess.check_output([*runner, host, '--self-test'], text=True, timeout=60)
     print(identity.strip(), result.strip(), sep='\n', flush=True)
     if 'result=PASS' not in result or 'rgb_crc32=07f949c8' not in result:
